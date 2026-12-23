@@ -1,0 +1,7 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><title>{{ lesson.code }} 備料表</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}"></head>
+<body onload="print()"><main>
+<h1>備料表　站-堂 {{ lesson.code }}　上課人數 {{ students|fmt }}　{{ season }}</h1>
+{% include '_prep_table.html' %}
+</main></body></html>

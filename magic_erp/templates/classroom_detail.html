@@ -7,7 +7,7 @@
   <table>
     <tr><th>料號</th><th>器材</th><th class="n">標準數量</th><th class="n">良品</th><th class="n">損壞</th><th class="n">遺失</th><th>備註</th><th class="n">需補</th><th class="n">倉庫備品</th><th></th></tr>
     {% for e in status %}
-    <tr><td>{{ e.code }}</td><td>{{ e.name }} <span class="muted">{{ e.spec }}</span></td><td class="n">{{ e.standard_qty|fmt }}</td>
+    <tr><td>{{ e.code }}</td><td>{{ e.name }}</td><td class="n">{{ e.standard_qty|fmt }}</td>
       <td class="n">{{ e.good|fmt }}</td><td class="n">{{ e.damaged|fmt }}</td><td class="n">{{ e.missing|fmt }}</td><td>{{ e.line_note }}</td>
       <td class="n {{ 'bad' if e.shortfall and not e.replenished }}">{{ e.shortfall|fmt }}</td><td class="n">{{ on_hand[e.material_id]|fmt }}</td>
       <td>{% if e.replenished %}<span class="tag ok">已撥補</span>
@@ -17,9 +17,9 @@
   </table>
 </div>
 
-{% if can('teacher') and status %}
+{% if can('site') and status %}
 <div class="card">
-  <h2>現場盤點（授課人員）</h2>
+  <h2>現場盤點（教室人員）</h2>
   <form method="post" action="{{ url_for('main.classroom_check', rid=room.id) }}">
     <div class="form-row"><label>盤點日期<input type="date" name="date" value="{{ today }}"></label><label>備註<input name="note" size="40"></label></div>
     <table>
@@ -37,11 +37,11 @@
 </div>
 {% endif %}
 
-{% if can('teacher', 'warehouse', 'office') %}
+{% if can('site', 'warehouse', 'office') %}
 <div class="card">
   <h2>設定標準配置</h2>
   <form method="post" action="{{ url_for('main.classroom_standard', rid=room.id) }}" class="form-row">
-    <label>共用器材<select name="material_id">{% for m in shared %}<option value="{{ m.id }}">{{ m.code }} {{ m.name }} {{ m.spec }}</option>{% endfor %}</select></label>
+    <label>器材<select name="material_id">{% for m in candidates %}<option value="{{ m.id }}">{{ m.name }}（{{ m.unit }}）</option>{% endfor %}</select></label>
     <label>標準數量（0＝移除）<input type="number" step="any" name="standard_qty" required></label>
     <button class="secondary">儲存</button>
   </form>

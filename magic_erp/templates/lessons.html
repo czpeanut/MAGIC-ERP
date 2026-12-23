@@ -1,0 +1,26 @@
+{% extends 'base.html' %}
+{% block title %}總表{% endblock %}
+{% block content %}
+<h1>總表（站-堂材料清單）</h1>
+{% if can('designer') %}
+<div class="card">
+  <form method="post" class="form-row">
+    <label>站-堂（課號）<input name="code" required size="6" placeholder="3-1"></label>
+    <label>名稱<input name="title" size="30"></label>
+    <button>新增站-堂</button>
+    <a class="btn secondary" href="{{ url_for('main.import_excel') }}">從 Excel 匯入</a>
+  </form>
+</div>
+{% endif %}
+<div class="card">
+  <table>
+    <tr><th>站-堂</th><th>名稱</th><th class="n">總表列</th><th class="n">材料數</th><th class="n">需加工</th><th>來源檔案</th><th>匯入時間</th><th></th></tr>
+    {% for l in rows %}
+    <tr><td><a href="{{ url_for('main.lesson_detail', lid=l.id) }}">{{ l.code }}</a></td><td>{{ l.title }}</td>
+      <td class="n">{{ l.line_count }}</td><td class="n">{{ l.material_count }}</td><td class="n">{{ l.process_count or 0 }}</td>
+      <td class="muted">{{ l.source_file }}</td><td class="muted">{{ l.imported_at or '' }}</td>
+      <td><a href="{{ url_for('main.lesson_prep', lid=l.id) }}">現場備料表</a> · <a href="{{ url_for('main.lesson_export', lid=l.id) }}">匯出</a></td></tr>
+    {% else %}<tr><td colspan="8" class="muted">尚無資料，請先匯入 Excel</td></tr>{% endfor %}
+  </table>
+</div>
+{% endblock %}

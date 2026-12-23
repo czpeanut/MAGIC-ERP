@@ -1,0 +1,27 @@
+<div class="form-row">
+  <label>計畫名稱<input name="name" value="{{ plan.name if plan }}" required size="24"></label>
+  <label>開設年度<input type="number" name="year" value="{{ plan.year if plan and plan.year else this_year }}"></label>
+  <label>開設季度<select name="season"><option value="">（未選）</option>{% for s in SEASONS %}<option {{ 'selected' if plan and plan.season == s }}>{{ s }}</option>{% endfor %}</select></label>
+  <label>開設教室<select name="classroom_id"><option value="">—</option>{% for r in rooms %}<option value="{{ r.id }}" {{ 'selected' if plan and plan.classroom_id == r.id }}>{{ r.name }}</option>{% endfor %}</select></label>
+</div>
+<div class="form-row" style="margin-top:8px">
+  <label>開設教室總數<input type="number" step="any" name="room_count" value="{{ plan.room_count|fmt if plan else 1 }}" required></label>
+  <label>單班容納人數<input type="number" step="any" name="capacity" value="{{ plan.capacity|fmt if plan else '' }}" required></label>
+  <label>開設班/梯數<input type="number" step="any" name="class_count" value="{{ plan.class_count|fmt if plan else '' }}" required></label>
+  <label>上課總人數<input type="number" step="any" name="total_students" value="{{ plan.total_students|fmt if plan else '' }}" required></label>
+  <label>備課講師人數<input type="number" step="any" name="teacher_count" value="{{ plan.teacher_count|fmt if plan else 0 }}"></label>
+</div>
+<p class="hint" style="margin-top:10px">所需採購分類：</p>
+<div class="checks">
+  {% for c in CATEGORIES %}<label><input type="checkbox" name="categories" value="{{ c }}" {{ 'checked' if (selected is defined and c in selected) or not plan }}> {{ c }}</label>{% endfor %}
+</div>
+<p class="hint" style="margin-top:10px">包含站-堂：</p>
+<div class="checks">
+  {% set chosen = plan_lessons|map(attribute='id')|list if plan_lessons is defined else [] %}
+  {% for l in lessons %}<label><input type="checkbox" name="lesson_ids" value="{{ l.id }}" {{ 'checked' if l.id in chosen }}> {{ l.code }}</label>{% endfor %}
+</div>
+<div class="checks" style="margin-top:10px">
+  <label><input type="checkbox" name="reuse_fixed" value="1" {{ 'checked' if not plan or plan.reuse_fixed }}>
+    教室類與課程_非耗材留在教室跨堂沿用（計畫內取各堂最大量，後續堂次只補差額；不勾＝與 Excel 相同每堂各算）</label>
+</div>
+<div class="form-row" style="margin-top:8px"><label>備註<input name="note" value="{{ plan.note if plan }}" size="60"></label></div>

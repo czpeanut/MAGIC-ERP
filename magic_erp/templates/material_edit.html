@@ -1,24 +1,52 @@
 {% extends 'base.html' %}
 {% block title %}{{ m.name }}{% endblock %}
 {% block content %}
-<h1>{{ m.code }} {{ m.name }} <span class="tag {{ m.kind }}">{{ KIND_LABELS[m.kind] }}</span> 庫存 {{ on_hand|fmt }} {{ m.unit }}</h1>
+<h1>{{ m.code }} {{ m.name }}　<span class="muted">庫存 {{ on_hand|fmt }} {{ m.unit }}</span></h1>
+{% if similar %}<p class="flash error">疑似同物異名：{% for s in similar %}<a href="{{ url_for('main.material_edit', mid=s.id) }}">{{ s.name }}</a> {% endfor %}</p>{% endif %}
 {% if can('designer', 'warehouse') %}
 <div class="card">
-  <form method="post">{% include '_material_form.html' %}<p><button>儲存</button></p></form>
+  <form method="post">
+    <div class="form-row">
+      <label>品名<input name="name" value="{{ m.name }}" required></label>
+      <label>單位<input name="unit" value="{{ m.unit }}" size="4" required></label>
+      <label>規格<input name="spec" value="{{ m.spec }}"></label>
+      <label>儲位<input name="location" value="{{ m.location }}" size="6"></label>
+      <label>安全存量<input type="number" step="any" name="safety_stock" value="{{ m.safety_stock|fmt }}"></label>
+      <label>狀態<select name="active"><option value="1">使用中</option><option value="0" {{ 'selected' if not m.active }}>停用</option></select></label>
+    </div>
+    <div class="form-row" style="margin-top:8px">
+      <label>採購備註<input name="purchase_note" value="{{ m.purchase_note }}" size="50"></label>
+      <label>備註<input name="note" value="{{ m.note }}" size="30"></label>
+      <button>儲存</button>
+    </div>
+  </form>
+  <hr>
+  <form method="post" action="{{ url_for('main.material_merge', mid=m.id) }}" class="form-row" onsubmit="return confirm('合併後此材料會被刪除，所有總表、配方、庫存都改用目標材料，確定？')">
+    <label>合併到（同物異名）<select name="target_id">{% for o in others %}<option value="{{ o.id }}" {{ 'selected' if similar and similar[0].id == o.id }}>{{ o.name }}（{{ o.unit }}）</option>{% endfor %}</select></label>
+    <button class="danger">合併</button>
+  </form>
 </div>
 {% endif %}
 <div class="grid">
 <div class="card">
-  <h2>使用於課程</h2>
-  <table><tr><th>課程</th><th>堂次</th><th class="n">用量</th></tr>
-  {% for u in used_in %}<tr><td><a href="{{ url_for('main.course_detail', cid=u.course_id) }}">{{ u.course }}</a></td><td>{{ u.seq }}. {{ u.title }}</td><td class="n">{{ u.qty|fmt }} / {{ BASIS_LABELS[u.basis] }}</td></tr>
+  <h2>使用於總表</h2>
+  <table><tr><th>站-堂</th><th>實驗</th><th>分類</th></tr>
+  {% for u in used_in %}<tr><td><a href="{{ url_for('main.lesson_detail', lid=u.lesson_id) }}">{{ u.code }}</a></td><td>{{ u.experiment }}</td><td>{{ u.category }}</td></tr>
   {% else %}<tr><td colspan="3" class="muted">無</td></tr>{% endfor %}</table>
 </div>
 <div class="card">
+  <h2>加工配方</h2>
+  <table>
+  {% for r in as_product %}<tr><td>產物</td><td><a href="{{ url_for('main.recipe_detail', rid=r.id) }}">{{ r.title }}</a></td><td></td></tr>{% endfor %}
+  {% for r in as_raw %}<tr><td>原料</td><td><a href="{{ url_for('main.recipe_detail', rid=r.id) }}">{{ r.product }}：{{ r.title }}</a></td><td class="n">×{{ r.qty_per_unit|fmt }}</td></tr>{% endfor %}
+  {% if not as_product and not as_raw %}<tr><td class="muted">無</td></tr>{% endif %}
+  </table>
+</div>
+<div class="card">
   <h2>最近異動</h2>
-  <table><tr><th>時間</th><th>類型</th><th class="n">數量</th><th>備註</th><th>人員</th></tr>
-  {% for mv in moves %}<tr><td>{{ mv.created_at }}</td><td>{{ MOVE_LABELS.get(mv.type, mv.type) }}</td><td class="n">{{ mv.qty|fmt }}</td><td>{{ mv.note }}</td><td>{{ mv.display_name or '' }}</td></tr>
-  {% else %}<tr><td colspan="5" class="muted">無</td></tr>{% endfor %}</table>
+  <table><tr><th>時間</th><th>類型</th><th class="n">數量</th><th>備註</th></tr>
+  {% for mv in moves %}<tr><td class="muted">{{ mv.created_at }}</td><td>{{ MOVE_LABELS.get(mv.type, mv.type) }}</td><td class="n">{{ mv.qty|fmt }}</td><td>{{ mv.note }}</td></tr>
+  {% else %}<tr><td colspan="4" class="muted">無</td></tr>{% endfor %}</table>
 </div>
 </div>
 {% endblock %}

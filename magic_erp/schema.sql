@@ -1,96 +1,132 @@
--- MAGIC-ERP 資料庫結構
--- 核心原則：主檔只登記一次；庫存只由「庫存異動」累加得出，不再手動填結餘。
+-- MAGIC-ERP 資料庫結構（依「材料總表」Excel 流程設計）
+--
+-- Excel 對照：
+--   總表 ver.2           → materials / lessons / bom_lines / recipes / recipe_inputs
+--   教室備料資訊         → plans / plan_lessons
+--   一點_庫存表          → stocktakes / stocktake_lines（庫存改由 stock_moves 自動累計）
+--   採購_材料暨數量列表  → 由 services.purchase_report() 即時計算
+--   二點_加工表          → process_orders
+--   二點+三點_出貨單     → shipments / shipment_lines
+--   教室現場_備料表      → 由 services.prep_sheet() 即時計算
+--   共用器材盤點         → classroom_equipment / equipment_checks
 
 PRAGMA foreign_keys = ON;
 
--- 使用者與角色 ------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS users (
     id            INTEGER PRIMARY KEY,
     username      TEXT NOT NULL UNIQUE,
     display_name  TEXT NOT NULL,
-    role          TEXT NOT NULL CHECK (role IN ('admin','designer','warehouse','teacher','office')),
+    role          TEXT NOT NULL CHECK (role IN ('admin','designer','warehouse','site','office')),
     password_hash TEXT NOT NULL
 );
 
--- 物料主檔（取代各表重複填寫的品名/規格） --------------------------------
--- kind: consumable 耗材（用完即消耗）
---       reusable   非耗材（領出上課、課後歸還倉庫）
---       shared     共用器材（常駐教室的教具，見教室器材）
--- 需加工品：source_material_id 指向原料，source_ratio = 每 1 單位成品耗用的原料數量
+-- 材料主檔：同一個品名只有一筆，各站-堂共用（含加工原料）
 CREATE TABLE IF NOT EXISTS materials (
-    id                 INTEGER PRIMARY KEY,
-    code               TEXT NOT NULL UNIQUE,
-    name               TEXT NOT NULL,
-    spec               TEXT NOT NULL DEFAULT '',
-    unit               TEXT NOT NULL DEFAULT '個',
-    kind               TEXT NOT NULL CHECK (kind IN ('consumable','reusable','shared')),
-    safety_stock       REAL NOT NULL DEFAULT 0,
-    source_material_id INTEGER REFERENCES materials(id),
-    source_ratio       REAL NOT NULL DEFAULT 1,
-    process_steps      TEXT NOT NULL DEFAULT '',
-    location           TEXT NOT NULL DEFAULT '',
-    note               TEXT NOT NULL DEFAULT '',
-    active             INTEGER NOT NULL DEFAULT 1
+    id            INTEGER PRIMARY KEY,
+    code          TEXT NOT NULL UNIQUE,
+    name          TEXT NOT NULL UNIQUE,
+    unit          TEXT NOT NULL DEFAULT '個',
+    spec          TEXT NOT NULL DEFAULT '',
+    safety_stock  REAL NOT NULL DEFAULT 0,
+    location      TEXT NOT NULL DEFAULT '',
+    purchase_note TEXT NOT NULL DEFAULT '',
+    note          TEXT NOT NULL DEFAULT '',
+    active        INTEGER NOT NULL DEFAULT 1
 );
 
--- 課程 / 堂次 / 每堂用料（取代 2表 材料預算表） ---------------------------
-CREATE TABLE IF NOT EXISTS courses (
+-- 站-堂（課號），例如 3-1
+CREATE TABLE IF NOT EXISTS lessons (
     id          INTEGER PRIMARY KEY,
     code        TEXT NOT NULL UNIQUE,
-    name        TEXT NOT NULL,
-    designer_id INTEGER REFERENCES users(id),
-    description TEXT NOT NULL DEFAULT ''
+    title       TEXT NOT NULL DEFAULT '',
+    source_file TEXT NOT NULL DEFAULT '',
+    imported_at TEXT
 );
 
-CREATE TABLE IF NOT EXISTS lessons (
-    id        INTEGER PRIMARY KEY,
-    course_id INTEGER NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
-    seq       INTEGER NOT NULL,
-    title     TEXT NOT NULL,
-    UNIQUE (course_id, seq)
+-- 加工配方：一個加工品（產物）+ 加工標題 = 一個配方，可有多種原料
+CREATE TABLE IF NOT EXISTS recipes (
+    id         INTEGER PRIMARY KEY,
+    product_id INTEGER NOT NULL REFERENCES materials(id),
+    title      TEXT NOT NULL,
+    method     TEXT NOT NULL DEFAULT '',
+    -- 原料含產物本身（例如「檢查/分裝材料包」）：產物照樣採購，加工只耗用其他原料、不另產出庫存
+    self_input INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (product_id, title)
 );
 
--- basis: per_student 每人 / per_group 每組 / per_class 每班
-CREATE TABLE IF NOT EXISTS lesson_materials (
-    id          INTEGER PRIMARY KEY,
-    lesson_id   INTEGER NOT NULL REFERENCES lessons(id) ON DELETE CASCADE,
-    material_id INTEGER NOT NULL REFERENCES materials(id),
-    qty         REAL NOT NULL,
-    basis       TEXT NOT NULL DEFAULT 'per_student' CHECK (basis IN ('per_student','per_group','per_class')),
-    waste_pct   REAL NOT NULL DEFAULT 0,
-    UNIQUE (lesson_id, material_id)
+-- qty_per_unit：每 1 單位產物需要多少原料（總表 L 欄）
+CREATE TABLE IF NOT EXISTS recipe_inputs (
+    id           INTEGER PRIMARY KEY,
+    recipe_id    INTEGER NOT NULL REFERENCES recipes(id) ON DELETE CASCADE,
+    raw_id       INTEGER NOT NULL REFERENCES materials(id),
+    qty_per_unit REAL NOT NULL,
+    UNIQUE (recipe_id, raw_id)
 );
 
--- 教室 / 開班 / 上課排程 -------------------------------------------------
+-- 總表 ver.2 的每一列（多原料加工品的多列合併為一列 + 配方）
+-- usage: normal 一般 / demo 示範 / gift 禮物（一律納入）/ gift_regular 禮物-常態 / gift_camp 禮物-營隊
+CREATE TABLE IF NOT EXISTS bom_lines (
+    id            INTEGER PRIMARY KEY,
+    lesson_id     INTEGER NOT NULL REFERENCES lessons(id) ON DELETE CASCADE,
+    seq           INTEGER NOT NULL DEFAULT 0,
+    experiment    TEXT NOT NULL DEFAULT '',
+    usage         TEXT NOT NULL DEFAULT 'normal'
+                  CHECK (usage IN ('normal','demo','gift','gift_regular','gift_camp')),
+    material_id   INTEGER NOT NULL REFERENCES materials(id),
+    category      TEXT NOT NULL,
+    group_size    REAL NOT NULL DEFAULT 0,   -- D 幾人一組
+    per_group     REAL NOT NULL DEFAULT 0,   -- E 單組數量
+    per_class     REAL NOT NULL DEFAULT 0,   -- F 單班數量
+    extra         REAL NOT NULL DEFAULT 0,   -- H 多備數量（單位依分類，見 services.extra_unit）
+    recipe_id     INTEGER REFERENCES recipes(id),
+    prep_title    TEXT NOT NULL DEFAULT '',  -- P 備料標題
+    pre_class     TEXT NOT NULL DEFAULT '',  -- Q 課前備料
+    post_class    TEXT NOT NULL DEFAULT '',  -- R 課後處理
+    remark        TEXT NOT NULL DEFAULT '',  -- S 備註
+    purchase_note TEXT NOT NULL DEFAULT ''   -- T 採購備註
+);
+CREATE INDEX IF NOT EXISTS idx_bom_lesson ON bom_lines(lesson_id);
+
+-- 開設教室（據點）
 CREATE TABLE IF NOT EXISTS classrooms (
     id       INTEGER PRIMARY KEY,
     name     TEXT NOT NULL UNIQUE,
     location TEXT NOT NULL DEFAULT ''
 );
 
-CREATE TABLE IF NOT EXISTS class_groups (
-    id            INTEGER PRIMARY KEY,
-    name          TEXT NOT NULL,
-    course_id     INTEGER NOT NULL REFERENCES courses(id),
-    classroom_id  INTEGER NOT NULL REFERENCES classrooms(id),
-    teacher_id    INTEGER REFERENCES users(id),
-    student_count INTEGER NOT NULL,
-    group_size    INTEGER NOT NULL DEFAULT 4
-);
-
--- 每一「堂」實際上課；status: planned 已排定 / picked 已領料 / done 已結束
-CREATE TABLE IF NOT EXISTS sessions (
+-- 備料計畫（教室備料資訊）：一個計畫可包含多個站-堂
+-- categories：勾選的「所需採購分類」，以逗號分隔的分類代碼
+-- status: draft 規劃中 / active 執行中 / closed 已結案
+CREATE TABLE IF NOT EXISTS plans (
     id             INTEGER PRIMARY KEY,
-    class_group_id INTEGER NOT NULL REFERENCES class_groups(id) ON DELETE CASCADE,
-    lesson_id      INTEGER NOT NULL REFERENCES lessons(id),
-    date           TEXT NOT NULL,
-    status         TEXT NOT NULL DEFAULT 'planned' CHECK (status IN ('planned','picked','done')),
-    UNIQUE (class_group_id, lesson_id)
+    name           TEXT NOT NULL,
+    year           INTEGER,
+    season         TEXT NOT NULL DEFAULT '',
+    classroom_id   INTEGER REFERENCES classrooms(id),
+    room_count     REAL NOT NULL DEFAULT 1,  -- 開設教室總數
+    capacity       REAL NOT NULL DEFAULT 0,  -- 單班容納人數
+    class_count    REAL NOT NULL DEFAULT 0,  -- 開設班/梯數
+    total_students REAL NOT NULL DEFAULT 0,  -- 上課總人數
+    teacher_count  REAL NOT NULL DEFAULT 0,  -- 備課講師人數
+    categories     TEXT NOT NULL DEFAULT '',
+    -- 1：教室類與課程_非耗材留在教室跨堂沿用，計畫內取各堂最大量、後續堂次只補差額
+    -- 0：與 Excel 相同，每堂各自計算出貨量
+    reuse_fixed    INTEGER NOT NULL DEFAULT 1,
+    status         TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','active','closed')),
+    note           TEXT NOT NULL DEFAULT '',
+    created_by     INTEGER REFERENCES users(id),
+    created_at     TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
 
--- 庫存異動帳（唯一的庫存事實來源；取代 4表 庫存結餘表的手動計算） --------
--- type: purchase 入庫 / adjust 盤點調整 / process_out 加工耗用原料 / process_in 加工產出
---       issue 領料出庫 / return 退料歸還 / equip_out 撥補教室器材 / scrap 報廢
+CREATE TABLE IF NOT EXISTS plan_lessons (
+    plan_id   INTEGER NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
+    lesson_id INTEGER NOT NULL REFERENCES lessons(id),
+    PRIMARY KEY (plan_id, lesson_id)
+);
+
+-- 庫存異動帳：唯一的庫存事實來源（含原料）
+-- type: purchase 採購入庫 / adjust 盤點調整 / process_out 加工耗用 / process_in 加工產出
+--       ship 出貨 / return 退回 / equip_out 撥補教室 / scrap 報廢
 CREATE TABLE IF NOT EXISTS stock_moves (
     id          INTEGER PRIMARY KEY,
     material_id INTEGER NOT NULL REFERENCES materials(id),
@@ -104,13 +140,13 @@ CREATE TABLE IF NOT EXISTS stock_moves (
 );
 CREATE INDEX IF NOT EXISTS idx_moves_material ON stock_moves(material_id);
 
--- 盤點單（取代 3表 庫存清點表） -------------------------------------------
+-- 盤點單（一點_庫存表）
 CREATE TABLE IF NOT EXISTS stocktakes (
-    id         INTEGER PRIMARY KEY,
-    date       TEXT NOT NULL,
-    status     TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','posted')),
-    user_id    INTEGER REFERENCES users(id),
-    note       TEXT NOT NULL DEFAULT ''
+    id      INTEGER PRIMARY KEY,
+    date    TEXT NOT NULL,
+    status  TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','posted')),
+    user_id INTEGER REFERENCES users(id),
+    note    TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS stocktake_lines (
@@ -122,11 +158,11 @@ CREATE TABLE IF NOT EXISTS stocktake_lines (
     UNIQUE (stocktake_id, material_id)
 );
 
--- 加工單（取代 5表 產出清點表） ------------------------------------------
--- status: todo 待加工 / doing 加工中 / review 待確認 / done 已入庫
+-- 加工單（二點_加工表）
+-- status: todo 待加工 / doing 加工中（已扣原料）/ review 待確認 / done 已入庫
 CREATE TABLE IF NOT EXISTS process_orders (
     id           INTEGER PRIMARY KEY,
-    material_id  INTEGER NOT NULL REFERENCES materials(id),
+    recipe_id    INTEGER NOT NULL REFERENCES recipes(id),
     qty          REAL NOT NULL,
     due_date     TEXT NOT NULL DEFAULT '',
     status       TEXT NOT NULL DEFAULT 'todo' CHECK (status IN ('todo','doing','review','done')),
@@ -137,7 +173,36 @@ CREATE TABLE IF NOT EXISTS process_orders (
     created_at   TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
 
--- 教室共用器材（取代 6表 共用器材表） ------------------------------------
+-- 出貨單（二點+三點_出貨單）：每個計畫 × 站-堂一張
+-- status: draft 待出貨 / shipped 二點已清點出貨 / received 三點已確認收貨
+CREATE TABLE IF NOT EXISTS shipments (
+    id          INTEGER PRIMARY KEY,
+    plan_id     INTEGER NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
+    lesson_id   INTEGER NOT NULL REFERENCES lessons(id),
+    status      TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','shipped','received')),
+    created_by  INTEGER REFERENCES users(id),
+    shipped_by  INTEGER REFERENCES users(id),
+    shipped_at  TEXT,
+    received_by INTEGER REFERENCES users(id),
+    received_at TEXT,
+    approved_by INTEGER REFERENCES users(id),
+    approved_at TEXT,
+    UNIQUE (plan_id, lesson_id)
+);
+
+CREATE TABLE IF NOT EXISTS shipment_lines (
+    id          INTEGER PRIMARY KEY,
+    shipment_id INTEGER NOT NULL REFERENCES shipments(id) ON DELETE CASCADE,
+    material_id INTEGER NOT NULL REFERENCES materials(id),
+    category    TEXT NOT NULL,
+    planned_qty REAL NOT NULL,
+    packed_qty  REAL,                       -- 二點填寫清點數量
+    received    INTEGER NOT NULL DEFAULT 0, -- 三點清點確認
+    remark      TEXT NOT NULL DEFAULT '',
+    UNIQUE (shipment_id, material_id, category)
+);
+
+-- 教室共用器材：標準配置與現場盤點
 CREATE TABLE IF NOT EXISTS classroom_equipment (
     id           INTEGER PRIMARY KEY,
     classroom_id INTEGER NOT NULL REFERENCES classrooms(id) ON DELETE CASCADE,
@@ -165,24 +230,12 @@ CREATE TABLE IF NOT EXISTS equipment_check_lines (
     note        TEXT NOT NULL DEFAULT ''
 );
 
--- 領料單（取代 7表 教室取物數量表） --------------------------------------
--- status: draft 待發料 / issued 已發料 / closed 已結案（非耗材已歸還）
-CREATE TABLE IF NOT EXISTS pick_lists (
+-- 匯入紀錄
+CREATE TABLE IF NOT EXISTS import_logs (
     id         INTEGER PRIMARY KEY,
-    session_id INTEGER NOT NULL UNIQUE REFERENCES sessions(id) ON DELETE CASCADE,
-    status     TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','issued','closed')),
-    created_by INTEGER REFERENCES users(id),
-    issued_by  INTEGER REFERENCES users(id),
-    issued_at  TEXT,
-    closed_at  TEXT
-);
-
-CREATE TABLE IF NOT EXISTS pick_lines (
-    id           INTEGER PRIMARY KEY,
-    pick_list_id INTEGER NOT NULL REFERENCES pick_lists(id) ON DELETE CASCADE,
-    material_id  INTEGER NOT NULL REFERENCES materials(id),
-    planned_qty  REAL NOT NULL,
-    issued_qty   REAL,
-    returned_qty REAL,
-    UNIQUE (pick_list_id, material_id)
+    filename   TEXT NOT NULL,
+    lesson     TEXT NOT NULL DEFAULT '',
+    summary    TEXT NOT NULL DEFAULT '',
+    user_id    INTEGER REFERENCES users(id),
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );

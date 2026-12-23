@@ -24,14 +24,19 @@ def create_app(test_config=None):
     app.teardown_appcontext(db.close_db)
     app.jinja_env.filters["fmt"] = services.fmt
     app.jinja_env.globals.update(
-        KIND_LABELS=services.KIND_LABELS,
-        BASIS_LABELS=services.BASIS_LABELS,
+        CATEGORIES=services.CATEGORIES,
+        CATEGORY_TAG=services.CATEGORY_TAG,
+        FIXED_CATEGORIES=services.FIXED_CATEGORIES,
+        SEASONS=services.SEASONS,
+        USAGE_LABELS=services.USAGE_LABELS,
         MOVE_LABELS=services.MOVE_LABELS,
-        SESSION_STATUS=services.SESSION_STATUS,
-        PICK_STATUS=services.PICK_STATUS,
+        PLAN_STATUS=services.PLAN_STATUS,
+        SHIPMENT_STATUS=services.SHIPMENT_STATUS,
         PROCESS_STATUS=services.PROCESS_STATUS,
         ROLE_LABELS=services.ROLE_LABELS,
+        extra_unit=services.extra_unit,
     )
+    app.config.setdefault("MAX_CONTENT_LENGTH", 64 * 1024 * 1024)
 
     from . import auth, views
 

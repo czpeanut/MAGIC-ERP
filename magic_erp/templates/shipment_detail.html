@@ -1,0 +1,47 @@
+{% extends 'base.html' %}
+{% block title %}出貨單 #{{ s.id }}{% endblock %}
+{% block content %}
+<h1>出貨單 #{{ s.id }} <span class="tag {{ s.status }}">{{ SHIPMENT_STATUS[s.status] }}</span>
+  <a class="btn secondary small" target="_blank" href="{{ url_for('main.shipment_print', sid=s.id) }}">列印</a></h1>
+<div class="card">{% include '_shipment_header.html' %}</div>
+<div class="card">
+{% if s.status == 'draft' %}
+  <form method="post" action="{{ url_for('main.shipment_action', sid=s.id, action='ship') }}">
+  <table>
+    <tr><th>分類</th><th>儲位</th><th>材料名稱</th><th class="n">出貨量</th><th class="n">倉庫庫存</th><th class="n">二點清點數量</th><th>備註</th></tr>
+    {% for l in lines %}
+    <tr><td><span class="tag {{ CATEGORY_TAG[l.category] }}">{{ l.category }}</span></td><td>{{ l.location }}</td><td>{{ l.name }}</td>
+      <td class="n">{{ l.planned_qty|fmt }} {{ l.unit }}</td>
+      <td class="n {{ 'bad' if on_hand[l.material_id] < l.planned_qty }}">{{ on_hand[l.material_id]|fmt }}</td>
+      <td class="n"><input type="number" step="any" name="packed_{{ l.id }}" value="{{ l.planned_qty|fmt }}" {{ 'disabled' if not can('warehouse') }}></td>
+      <td class="wrap">{{ l.remark }}</td></tr>
+    {% endfor %}
+  </table>
+  {% if can('warehouse') %}<p><button>二點清點完成，出貨（扣庫存）</button>
+    <button class="secondary" formaction="{{ url_for('main.shipment_action', sid=s.id, action='regenerate') }}">依最新總表重新計算</button></p>{% endif %}
+  </form>
+{% elif s.status == 'shipped' %}
+  <form method="post" action="{{ url_for('main.shipment_action', sid=s.id, action='receive') }}">
+  <table>
+    <tr><th>分類</th><th>材料名稱</th><th class="n">出貨量</th><th class="n">二點清點</th><th>三點清點確認</th><th>備註</th></tr>
+    {% for l in lines %}
+    <tr><td>{{ l.category }}</td><td>{{ l.name }}</td><td class="n">{{ l.planned_qty|fmt }}</td><td class="n">{{ l.packed_qty|fmt }} {{ l.unit }}</td>
+      <td><input type="checkbox" name="received_{{ l.id }}" {{ 'disabled' if not can('site') }}></td><td class="wrap">{{ l.remark }}</td></tr>
+    {% endfor %}
+  </table>
+  {% if can('site') %}<p><button>三點確認收貨</button></p>{% endif %}
+  </form>
+{% else %}
+  <table>
+    <tr><th>分類</th><th>材料名稱</th><th class="n">出貨量</th><th class="n">二點清點</th><th>三點確認</th><th>備註</th></tr>
+    {% for l in lines %}
+    <tr><td>{{ l.category }}</td><td>{{ l.name }}</td><td class="n">{{ l.planned_qty|fmt }}</td><td class="n">{{ l.packed_qty|fmt }} {{ l.unit }}</td>
+      <td>{% if l.received %}<span class="tag ok">✓</span>{% else %}<span class="tag bad">未收到</span>{% endif %}</td><td class="wrap">{{ l.remark }}</td></tr>
+    {% endfor %}
+  </table>
+{% endif %}
+{% if s.status != 'draft' and not s.approved_by and can() %}
+  <form method="post" action="{{ url_for('main.shipment_action', sid=s.id, action='approve') }}"><button class="secondary">主管簽核</button></form>
+{% endif %}
+</div>
+{% endblock %}

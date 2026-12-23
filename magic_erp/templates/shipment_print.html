@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><title>出貨單 #{{ s.id }}</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}"></head>
+<body onload="print()"><main>
+<h1>出貨單 #{{ s.id }}</h1>
+{% include '_shipment_header.html' %}
+<br>
+<table>
+  <tr><th>材料名稱</th><th class="n">出貨量</th><th>單位</th><th>二點填寫清點數量</th><th>三點清點確認</th><th>備註</th></tr>
+  {% for l in lines %}
+  <tr><td>{{ l.name }}</td><td class="n">{{ l.planned_qty|fmt }}</td><td>{{ l.unit }}</td><td>{{ l.packed_qty|fmt }}</td><td>{{ '☑' if l.received else '☐' }}</td><td>{{ l.remark }}</td></tr>
+  {% endfor %}
+</table>
+<p style="margin-top:40px">主管簽核：＿＿＿＿＿＿＿＿　日期：＿＿＿＿＿＿＿＿</p>
+</main></body></html>

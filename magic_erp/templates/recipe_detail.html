@@ -1,0 +1,37 @@
+{% extends 'base.html' %}
+{% block title %}配方 {{ rc.title }}{% endblock %}
+{% block content %}
+<h1>{{ rc.name }}：{{ rc.title }}</h1>
+{% if rc.self_input %}<p class="hint">此配方的原料包含產物本身（例如檢查／分裝材料包）：產物照常採購入庫，加工只耗用下列其他原料，完成後不另增加產物庫存。</p>{% endif %}
+<div class="card">
+  <h2>原料（每 1 {{ rc.unit }}產物）</h2>
+  <table>
+    <tr><th>原料</th><th class="n">用量</th></tr>
+    {% for i in inputs %}<tr><td><a href="{{ url_for('main.material_edit', mid=i.raw_id) }}">{{ i.name }}</a></td><td class="n">{{ i.qty_per_unit|fmt }} {{ i.unit }}</td></tr>
+    {% else %}<tr><td colspan="2" class="bad">尚未設定原料</td></tr>{% endfor %}
+  </table>
+  {% if can('designer') %}
+  <form method="post" class="form-row" style="margin-top:8px">
+    <input type="hidden" name="action" value="input">
+    <label>原料<select name="raw_id">{% for m in materials %}<option value="{{ m.id }}">{{ m.name }}（{{ m.unit }}）</option>{% endfor %}</select></label>
+    <label>每 1 單位產物用量（0＝移除）<input type="number" step="any" name="qty_per_unit" required></label>
+    <button class="secondary">加入 / 更新</button>
+  </form>
+  <p class="hint">換算：1 ÷ 每份原料可生產的產物數量。例：1 張 A4 可裁 15 小張 → 0.0667。</p>
+  {% endif %}
+</div>
+{% if can('designer') %}
+<div class="card">
+  <form method="post" class="form-row">
+    <label>加工標題<input name="title" value="{{ rc.title }}" required></label>
+    <label>加工方法<textarea name="method" rows="3" cols="60">{{ rc.method }}</textarea></label>
+    <button>儲存</button>
+  </form>
+</div>
+{% endif %}
+<div class="card">
+  <h2>使用此配方的站-堂</h2>
+  <table>{% for u in used %}<tr><td><a href="{{ url_for('main.lesson_detail', lid=u.id) }}">{{ u.code }}</a></td><td>{{ u.experiment }}</td></tr>
+  {% else %}<tr><td class="muted">無</td></tr>{% endfor %}</table>
+</div>
+{% endblock %}

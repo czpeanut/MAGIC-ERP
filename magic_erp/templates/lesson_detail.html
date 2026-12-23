@@ -1,0 +1,55 @@
+{% extends 'base.html' %}
+{% block title %}{{ lesson.code }} 總表{% endblock %}
+{% block content %}
+<h1>{{ lesson.code }} {{ lesson.title }}
+  <a class="btn secondary small" href="{{ url_for('main.lesson_prep', lid=lesson.id) }}">現場備料表</a>
+  <a class="btn secondary small" href="{{ url_for('main.lesson_export', lid=lesson.id) }}">匯出 Excel</a></h1>
+{% if lesson.source_file %}<p class="hint">來源：{{ lesson.source_file }}（{{ lesson.imported_at }}）</p>{% endif %}
+<div class="card">
+  <table>
+    <tr><th>實驗名稱</th><th>材料項目</th><th>材料分類</th><th class="n">幾人一組</th><th class="n">單組數量</th><th class="n">單班數量</th>
+      <th class="n">多備數量</th><th>加工</th><th>備料標題</th><th>備註</th><th></th></tr>
+    {% for l in lines %}
+    <tr>
+      <td>{{ l.experiment }}{% if l.usage != 'normal' %} <span class="tag {{ l.usage }}">{{ USAGE_LABELS[l.usage] }}</span>{% endif %}</td>
+      <td><a href="{{ url_for('main.material_edit', mid=l.material_id) }}">{{ l.name }}</a></td>
+      <td><span class="tag {{ CATEGORY_TAG[l.category] }}">{{ l.category }}</span></td>
+      <td class="n">{{ l.group_size|fmt }}</td><td class="n">{{ l.per_group|fmt }}</td><td class="n">{{ l.per_class|fmt }} {{ l.unit }}</td>
+      <td class="n">{{ l.extra|fmt }} <span class="muted">{{ extra_unit(l.category, l.per_class, l.unit) }}</span></td>
+      <td>{% if l.recipe_id %}<a href="{{ url_for('main.recipe_detail', rid=l.recipe_id) }}">{{ l.recipe_title }}</a>
+          <div class="muted">{% for i in inputs[l.recipe_id] %}{{ i.name }} ×{{ i.qty_per_unit|fmt }}{{ i.unit }}{{ '、' if not loop.last }}{% endfor %}</div>{% endif %}</td>
+      <td>{{ l.prep_title }}</td><td class="wrap">{{ l.remark }}</td>
+      <td>{% if can('designer') %}<a href="?edit={{ l.id }}#form">編輯</a>
+        <form class="inline" method="post" action="{{ url_for('main.lesson_line_delete', lid=lesson.id, line_id=l.id) }}" onsubmit="return confirm('刪除此列？')"><button class="danger small">刪</button></form>{% endif %}</td>
+    </tr>
+    {% else %}<tr><td colspan="11" class="muted">尚無資料</td></tr>{% endfor %}
+  </table>
+</div>
+{% if can('designer') %}
+<div class="card" id="form">
+  <h2>{{ '編輯總表列' if edit else '新增總表列' }}</h2>
+  <form method="post" action="{{ url_for('main.lesson_line_save', lid=lesson.id) }}">
+    {% if edit %}<input type="hidden" name="line_id" value="{{ edit.id }}">{% endif %}
+    <div class="form-row">
+      <label>實驗名稱<input name="experiment" value="{{ edit.experiment if edit }}" placeholder="示範-xxx / 禮物-常態"></label>
+      <label>材料項目<select name="material_id">{% for m in materials %}<option value="{{ m.id }}" {{ 'selected' if edit and edit.material_id == m.id }}>{{ m.name }}（{{ m.unit }}）</option>{% endfor %}</select></label>
+      <label>材料分類<select name="category">{% for c in CATEGORIES %}<option {{ 'selected' if edit and edit.category == c }}>{{ c }}</option>{% endfor %}</select></label>
+      <label>幾人一組<input type="number" step="any" name="group_size" value="{{ edit.group_size|fmt if edit else 1 }}"></label>
+      <label>單組數量<input type="number" step="any" name="per_group" value="{{ edit.per_group|fmt if edit else 1 }}"></label>
+      <label>單班數量<input type="number" step="any" name="per_class" value="{{ edit.per_class|fmt if edit else 0 }}"></label>
+      <label>多備數量<input type="number" step="any" name="extra" value="{{ edit.extra|fmt if edit else 0 }}"></label>
+      <label>加工配方<select name="recipe_id"><option value="">（不需加工）</option>{% for r in recipes %}<option value="{{ r.id }}" {{ 'selected' if edit and edit.recipe_id == r.id }}>{{ r.name }}：{{ r.title }}</option>{% endfor %}</select></label>
+    </div>
+    <div class="form-row" style="margin-top:8px">
+      <label>備料標題<input name="prep_title" value="{{ edit.prep_title if edit }}"></label>
+      <label>課前備料<input name="pre_class" value="{{ edit.pre_class if edit }}" size="28"></label>
+      <label>課後處理<input name="post_class" value="{{ edit.post_class if edit }}" size="28"></label>
+      <label>備註<input name="remark" value="{{ edit.remark if edit }}" size="24"></label>
+      <label>採購備註<input name="purchase_note" value="{{ edit.purchase_note if edit }}" size="24"></label>
+      <button>{{ '儲存' if edit else '新增' }}</button>{% if edit %}<a href="{{ url_for('main.lesson_detail', lid=lesson.id) }}">取消</a>{% endif %}
+    </div>
+  </form>
+  <p class="hint">單班數量 ≠ 0 時以單班數量計算（幾人一組、單組數量不使用）。多備數量：教室類 / 課程_非耗材為固定個數；課程_耗材 / 生鮮在單班數量為 0 時是百分比，否則是班份。新材料請先到「材料」新增，新加工品請先到「加工配方」建立。</p>
+</div>
+{% endif %}
+{% endblock %}

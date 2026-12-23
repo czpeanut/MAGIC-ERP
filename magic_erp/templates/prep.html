@@ -1,0 +1,16 @@
+{% extends 'base.html' %}
+{% block title %}{{ lesson.code }} 現場備料表{% endblock %}
+{% block content %}
+<h1>{{ lesson.code }} 教室現場備料表</h1>
+<div class="card no-print">
+  <form class="form-row">
+    <label>上課人數<input type="number" name="students" value="{{ students|fmt if students }}" required min="1"></label>
+    <label>開設季度<select name="season"><option value="">（未選）</option>{% for s in SEASONS %}<option {{ 'selected' if season == s }}>{{ s }}</option>{% endfor %}</select></label>
+    <button class="secondary">產出</button>
+    {% if rows %}<a class="btn secondary" target="_blank" href="{{ url_for('main.lesson_prep', lid=lesson.id, students=students, season=season, print=1) }}">列印</a>{% endif %}
+  </form>
+  <p class="hint">單一教室用：單班數量 ≠ 0 用單班數量，否則 單組數量 ÷ 幾人一組 × 上課人數，不含多備。</p>
+</div>
+{% if errors %}<ul class="err-list">{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+{% if rows %}{% include '_prep_table.html' %}{% endif %}
+{% endblock %}

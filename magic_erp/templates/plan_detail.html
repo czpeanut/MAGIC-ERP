@@ -1,0 +1,44 @@
+{% extends 'base.html' %}
+{% block title %}{{ plan.name }}{% endblock %}
+{% block content %}
+<h1>{{ plan.name }} <span class="tag {{ plan.status }}">{{ PLAN_STATUS[plan.status] }}</span></h1>
+<div class="card">
+  <h2>各站-堂出貨</h2>
+  <table>
+    <tr><th>站-堂</th><th>出貨單</th><th></th></tr>
+    {% for l in plan_lessons %}
+    <tr><td><a href="{{ url_for('main.lesson_detail', lid=l.id) }}">{{ l.code }}</a> {{ l.title }}</td>
+      <td>{% if l.shipment_id %}<a href="{{ url_for('main.shipment_detail', sid=l.shipment_id) }}"><span class="tag {{ l.shipment_status }}">{{ SHIPMENT_STATUS[l.shipment_status] }}</span> #{{ l.shipment_id }}</a>{% endif %}</td>
+      <td><a href="?lesson={{ l.id }}#preview">試算出貨量</a>
+        {% if not l.shipment_id and can('office', 'warehouse') %}
+        <form class="inline" method="post" action="{{ url_for('main.shipment_create', pid=plan.id, lid=l.id) }}"><button class="small">產生出貨單</button></form>{% endif %}</td></tr>
+    {% else %}<tr><td colspan="3" class="muted">尚未加入站-堂</td></tr>{% endfor %}
+  </table>
+  <p><a href="{{ url_for('main.purchase', plan=plan.id) }}">此計畫的採購／加工需求 →</a></p>
+</div>
+
+{% if preview %}
+<div class="card" id="preview">
+  <h2>{{ preview.lesson.code }} 出貨量試算（依 Excel 出貨量公式，尚未扣除本計畫已出貨）</h2>
+  {% if preview.errors %}<ul class="err-list">{% for e in preview.errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+  <table>
+    <tr><th>材料</th><th>分類</th><th class="n">計算值</th><th class="n">出貨量</th><th>備註</th></tr>
+    {% for r in preview.rows %}<tr><td>{{ r.name }}</td><td>{{ r.category }}</td><td class="n muted">{{ r.raw_qty|fmt }}</td><td class="n">{{ r.qty|fmt }} {{ r.unit }}</td><td>{{ r.remark }}</td></tr>{% endfor %}
+  </table>
+</div>
+{% endif %}
+
+{% if can('office') %}
+<div class="card">
+  <h2>計畫參數</h2>
+  <form method="post">{% include '_plan_form.html' %}<p><button>儲存</button></p></form>
+  <hr>
+  <form method="post" class="form-row">
+    <input type="hidden" name="action" value="status">
+    <label>計畫狀態<select name="status">{% for k, v in PLAN_STATUS.items() %}<option value="{{ k }}" {{ 'selected' if plan.status == k }}>{{ v }}</option>{% endfor %}</select></label>
+    <button class="secondary">更新狀態</button>
+  </form>
+  <p class="hint">「規劃中」與「執行中」的計畫都會納入採購需求；結案後不再計算。</p>
+</div>
+{% endif %}
+{% endblock %}

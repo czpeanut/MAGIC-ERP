@@ -1,0 +1,20 @@
+{% extends 'base.html' %}
+{% block title %}備料計畫{% endblock %}
+{% block content %}
+<h1>備料計畫（教室備料資訊）</h1>
+{% if can('office') %}
+<details class="card" {{ 'open' if not rows }}><summary>新增備料計畫</summary>
+  <form method="post" style="margin-top:8px">{% set plan = none %}{% include '_plan_form.html' %}<p><button>建立</button></p></form>
+</details>
+{% endif %}
+<div class="card">
+  <table>
+    <tr><th>計畫</th><th>季度</th><th>教室</th><th class="n">教室數</th><th class="n">班/梯數</th><th class="n">總人數</th><th>站-堂</th><th>狀態</th></tr>
+    {% for p in rows %}
+    <tr><td><a href="{{ url_for('main.plan_detail', pid=p.id) }}">{{ p.name }}</a></td><td>{{ p.year or '' }} {{ p.season }}</td><td>{{ p.classroom or '' }}</td>
+      <td class="n">{{ p.room_count|fmt }}</td><td class="n">{{ p.class_count|fmt }}</td><td class="n">{{ p.total_students|fmt }}</td>
+      <td>{{ p.lesson_codes or '' }}</td><td><span class="tag {{ p.status }}">{{ PLAN_STATUS[p.status] }}</span></td></tr>
+    {% else %}<tr><td colspan="8" class="muted">尚無計畫</td></tr>{% endfor %}
+  </table>
+</div>
+{% endblock %}

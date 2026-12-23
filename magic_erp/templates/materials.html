@@ -1,38 +1,34 @@
 {% extends 'base.html' %}
-{% block title %}物料主檔{% endblock %}
+{% block title %}材料主檔{% endblock %}
 {% block content %}
-<h1>物料主檔</h1>
-<p class="hint">所有表單共用同一份品名 / 規格，只在這裡維護一次。類別：耗材＝上課消耗；非耗材＝領出上課、課後歸還；共用器材＝常駐教室的教具。</p>
-{% if can('designer', 'warehouse') %}
+<h1>材料主檔</h1>
+<p class="hint">各站-堂共用同一份材料主檔（含加工原料）。匯入時以品名比對，品名不同就會建立新材料。</p>
+{% if similar %}
 <div class="card">
-  <h2>新增物料</h2>
-  <form method="post">{% set m = none %}{% include '_material_form.html' %}<p><button>新增</button></p></form>
-  <hr>
-  <form method="post" action="{{ url_for('main.materials_import') }}" enctype="multipart/form-data" class="form-row">
-    <label>從 Excel 轉存的 CSV 匯入（欄位：料號,品名,規格,單位,類別,安全存量,期初庫存）<input type="file" name="file" accept=".csv"></label>
-    <button class="secondary">匯入</button>
-  </form>
+  <h2>疑似同物異名 <span class="tag bad">{{ similar|length }}</span></h2>
+  <ul class="warn-list">{% for names in similar %}<li>{{ names|join('、') }}</li>{% endfor %}</ul>
+  <p class="hint">進入材料頁面可用「合併」把兩筆合成一筆。</p>
 </div>
 {% endif %}
-<div class="card">
-  <form class="form-row no-print">
-    <label>搜尋<input name="q" value="{{ q }}"></label>
-    <label>類別<select name="kind"><option value="">全部</option>
-      {% for k, v in KIND_LABELS.items() %}<option value="{{ k }}" {{ 'selected' if kind == k }}>{{ v }}</option>{% endfor %}</select></label>
-    <button class="secondary">篩選</button>
+{% if can('designer', 'warehouse') %}
+<details class="card"><summary>新增材料</summary>
+  <form method="post" class="form-row" style="margin-top:8px">
+    <label>品名<input name="name" required></label><label>單位<input name="unit" value="個" size="4" required></label>
+    <label>規格<input name="spec"></label><label>儲位<input name="location" size="6"></label>
+    <label>安全存量<input type="number" step="any" name="safety_stock" value="0"></label>
+    <button>新增</button>
   </form>
+</details>
+{% endif %}
+<div class="card">
+  <form class="form-row no-print"><label>搜尋<input name="q" value="{{ q }}"></label><button class="secondary">搜尋</button></form>
   <table>
-    <tr><th>料號</th><th>品名</th><th>規格</th><th>類別</th><th>加工來源</th><th>儲位</th><th class="n">庫存</th><th class="n">安全存量</th><th></th></tr>
-    {% for r in rows %}
-    <tr class="{{ 'muted' if not r.active }}">
-      <td>{{ r.code }}</td><td>{{ r.name }}</td><td>{{ r.spec }}</td>
-      <td><span class="tag {{ r.kind }}">{{ KIND_LABELS[r.kind] }}</span></td>
-      <td>{% if r.source_name %}{{ r.source_name }} ×{{ r.source_ratio|fmt }}{% endif %}</td>
-      <td>{{ r.location }}</td>
-      <td class="n {{ 'bad' if on_hand[r.id] < r.safety_stock }}">{{ on_hand[r.id]|fmt }} {{ r.unit }}</td>
-      <td class="n">{{ r.safety_stock|fmt }}</td>
-      <td><a href="{{ url_for('main.material_edit', mid=r.id) }}">詳細</a></td>
-    </tr>
+    <tr><th>料號</th><th>品名</th><th>單位</th><th>儲位</th><th class="n">使用站-堂</th><th>角色</th><th class="n">庫存</th><th class="n">安全存量</th></tr>
+    {% for m in rows %}
+    <tr class="{{ 'muted' if not m.active }}"><td>{{ m.code }}</td><td><a href="{{ url_for('main.material_edit', mid=m.id) }}">{{ m.name }}</a></td><td>{{ m.unit }}</td><td>{{ m.location }}</td>
+      <td class="n">{{ m.lesson_count }}</td>
+      <td>{% if m.recipe_count %}<span class="tag">加工品</span>{% endif %}{% if m.raw_count %}<span class="tag">原料</span>{% endif %}</td>
+      <td class="n {{ 'bad' if on_hand[m.id] < m.safety_stock }}">{{ on_hand[m.id]|fmt }}</td><td class="n">{{ m.safety_stock|fmt }}</td></tr>
     {% endfor %}
   </table>
 </div>

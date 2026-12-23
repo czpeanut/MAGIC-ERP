@@ -1,0 +1,6 @@
+<table>
+  <tr><th>開設年度／季度</th><td>{{ s.year or '' }} {{ s.season }}</td><th>站-堂（課號）</th><td>{{ s.code }}</td><th>出貨總班/梯數</th><td>{{ s.class_count|fmt }}</td></tr>
+  <tr><th>開設教室</th><td>{{ s.classroom or '' }}（{{ s.room_count|fmt }} 間）</td><th>計畫</th><td>{{ s.plan_name }}</td><th>出貨總人數</th><td>{{ (s.total_students + s.teacher_count)|fmt }}</td></tr>
+  <tr><th>出貨材料分類</th><td colspan="5">{{ s.categories.replace(',', '、') }}</td></tr>
+  <tr><th>二點出貨</th><td>{{ s.shipper or '' }} {{ s.shipped_at or '' }}</td><th>三點確認</th><td>{{ s.receiver or '' }} {{ s.received_at or '' }}</td><th>主管簽核</th><td>{{ s.approver or '' }} {{ s.approved_at or '' }}</td></tr>
+</table>

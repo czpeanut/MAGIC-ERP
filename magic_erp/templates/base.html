@@ -12,13 +12,12 @@
   <div class="brand">MAGIC-ERP</div>
   <nav>
     {% set nav = [
-      ('main.dashboard', '首頁'), ('main.materials', '物料主檔'), ('main.courses', '課程用料'),
-      ('main.classes', '開班排課'), ('main.stock', '庫存'), ('main.stocktakes', '盤點'),
-      ('main.requirements', '需求分析'), ('main.process', '加工'), ('main.classrooms', '教室器材'),
-      ('main.picks', '領料')] %}
-    {% for ep, label in nav %}
+      ('main.dashboard', '首頁'), ('main.import_excel', '匯入'), ('main.lessons', '總表'), ('main.recipes', '加工配方'),
+      ('main.materials', '材料'), ('main.plans', '備料計畫'), ('main.purchase', '採購需求'), ('main.process', '加工'),
+      ('main.shipments', '出貨'), ('main.stock', '庫存'), ('main.stocktakes', '盤點'), ('main.classrooms', '教室器材')] %}
+    {% for ep, label in nav %}{% if ep != 'main.import_excel' or can('designer', 'office') %}
       <a href="{{ url_for(ep) }}" class="{{ 'active' if request.endpoint == ep }}">{{ label }}</a>
-    {% endfor %}
+    {% endif %}{% endfor %}
     {% if g.user.role == 'admin' %}<a href="{{ url_for('main.users') }}">帳號</a>{% endif %}
   </nav>
   <div class="user">{{ g.user.display_name }}（{{ ROLE_LABELS[g.user.role] }}） <a href="{{ url_for('auth.logout') }}">登出</a></div>

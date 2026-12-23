@@ -1,0 +1,37 @@
+{% extends 'base.html' %}
+{% block title %}採購需求{% endblock %}
+{% block content %}
+<h1>採購／加工需求</h1>
+<div class="card no-print">
+  <form class="form-row">
+    <div><p class="hint" style="margin:0 0 4px">納入計算的備料計畫：</p>
+      <div class="checks">{% for p in all_plans %}<label><input type="checkbox" name="plan" value="{{ p.id }}" {{ 'checked' if p.id in chosen }}> {{ p.name }}</label>{% else %}<span class="muted">沒有進行中的計畫</span>{% endfor %}</div></div>
+    <label>顯示<select name="show"><option value="need">只顯示需處理</option><option value="all" {{ 'selected' if show == 'all' }}>全部</option></select></label>
+    <button class="secondary">計算</button>
+    <a class="btn secondary" href="{{ url_for('main.purchase', plan=chosen|list, show=show, format='csv') }}">匯出 CSV</a>
+  </form>
+  <p class="hint">出貨需求＝各計畫尚未出貨站-堂的出貨量（公式同 Excel 出貨單）。所有計畫共用同一份庫存，原料也會扣庫存。
+    建議數量＝需求＋加工衍生需求＋安全存量 −（現有庫存＋加工中 − 已保留）。加工品不足時依配方換算原料（先無條件進位），原料不足再採購。</p>
+</div>
+{% if errors %}<div class="card"><h2>無法計算的列</h2><ul class="err-list">{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>{% endif %}
+<div class="card">
+  <table>
+    <tr><th>材料</th><th>分類</th><th>站-堂</th><th class="n">出貨需求</th><th class="n">加工衍生</th><th class="n">現有庫存</th>
+      <th class="n">加工中</th><th class="n">已保留</th><th class="n">安全存量</th><th class="n">建議數量</th><th>建議動作</th><th>採購備註</th></tr>
+    {% for r in rows %}
+    <tr><td><a href="{{ url_for('main.material_edit', mid=r.material.id) }}">{{ r.material.name }}</a></td>
+      <td>{% for c in r.categories %}<span class="tag {{ CATEGORY_TAG[c] }}">{{ c }}</span> {% endfor %}</td>
+      <td class="muted">{{ r.lessons|join('、') }}</td>
+      <td class="n">{{ r.demand|fmt }}</td>
+      <td class="n" title="{{ r.derived_from|join('、') }}">{{ r.derived|fmt }}{% if r.derived_from %}<div class="muted">{{ r.derived_from|join('、') }}</div>{% endif %}</td>
+      <td class="n">{{ r.on_hand|fmt }}</td><td class="n">{{ r.incoming|fmt }}</td><td class="n">{{ r.reserved|fmt }}</td><td class="n">{{ r.safety|fmt }}</td>
+      <td class="n {{ 'bad' if r.shortage }}">{{ r.shortage|fmt }} {{ r.material.unit }}</td>
+      <td>{% if r.action %}<span class="tag {{ 'warn' if r.action == 'process' else 'bad' }}">{{ action_labels[r.action] }}</span>
+            {% if r.recipe %}<div class="muted">{{ r.recipe.title }}</div>{% endif %}
+          {% else %}<span class="tag ok">足夠</span>{% endif %}</td>
+      <td class="wrap muted">{{ r.material.purchase_note }}</td></tr>
+    {% else %}<tr><td colspan="12" class="muted">沒有需要處理的項目</td></tr>{% endfor %}
+  </table>
+  {% if rows and can('warehouse') %}<p><a href="{{ url_for('main.process') }}">依建議建立加工單 →</a></p>{% endif %}
+</div>
+{% endblock %}

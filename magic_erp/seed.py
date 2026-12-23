@@ -1,39 +1,73 @@
-"""範例資料：flask --app magic_erp seed"""
+"""範例資料：flask --app magic_erp seed
 
-from datetime import date, timedelta
+以程式產生一份「材料總表」格式的範例活頁簿，再透過匯入功能建立資料，
+因此範例資料與實際匯入走同一條路徑。
+"""
+
+import io
 
 import click
+import openpyxl
 
-from . import services as svc
+from . import importer, services as svc
 from .auth import create_user
 from .db import get_db
 
 USERS = [
     ("admin", "系統管理員", "admin"),
-    ("designer", "王設計", "designer"),
-    ("warehouse", "李倉管", "warehouse"),
-    ("teacher", "陳老師", "teacher"),
-    ("office", "林行政", "office"),
+    ("designer", "課程設計", "designer"),
+    ("warehouse", "倉儲人員", "warehouse"),
+    ("site", "教室人員", "site"),
+    ("office", "行政人員", "office"),
 ]
 
-# code, name, spec, unit, kind, safety, source_code, ratio, steps, location
-MATERIALS = [
-    ("M001", "椴木合板", "60x30cm 3mm", "片", "consumable", 20, None, 1, "", "A-01"),
-    ("M002", "椴木小板", "15x15cm 3mm", "片", "consumable", 40, "M001", 0.125, "雷切裁切 → 砂紙去毛邊", "A-02"),
-    ("M003", "LED 燈珠", "5mm 白光", "顆", "consumable", 100, None, 1, "", "B-01"),
-    ("M004", "鈕扣電池", "CR2032", "顆", "consumable", 50, None, 1, "", "B-02"),
-    ("M005", "白膠", "100ml", "瓶", "consumable", 10, None, 1, "", "C-01"),
-    ("M006", "美工刀", "小型", "支", "reusable", 0, None, 1, "", "D-01"),
-    ("M007", "三用電表", "數位式", "台", "reusable", 0, None, 1, "", "D-02"),
-    ("M008", "熱熔膠槍", "20W", "支", "shared", 2, None, 1, "", "E-01"),
-    ("M009", "切割墊", "A3", "片", "shared", 5, None, 1, "", "E-02"),
-]
+HEADER = ["實驗名稱", "材料項目", "材料分類", "幾人一組", "單組數量", "單班數量", "產物\n計數單位", "多備數量", "多備單位",
+          "是否需加工", "原料名稱", "原料數量\n/每1單位產物", "原料\n計數單位", "加工標題", "加工方法", "備料標題",
+          "課前備料", "課後處理", "備註", "採購備註"]
 
-LESSONS = [
-    ("小夜燈製作 1：認識電路", [("M003", 2, "per_student", 10), ("M004", 1, "per_student", 0), ("M007", 1, "per_group", 0)]),
-    ("小夜燈製作 2：外殼組裝", [("M002", 4, "per_student", 5), ("M005", 1, "per_group", 0), ("M006", 1, "per_student", 0)]),
-    ("小夜燈製作 3：成果測試", [("M004", 1, "per_student", 0), ("M007", 1, "per_group", 0)]),
-]
+# 實驗, 品名, 分類, D, E, F, 單位, H, 加工, 原料, L, 原料單位, 加工標題, 加工方法
+SAMPLE = {
+    "1-1": [
+        ("紙杯火箭", "紙杯_7oz", "課程_耗材", 1, 2, 0, "個", 10, "X"),
+        ("紙杯火箭", "橡皮筋_18#", "課程_耗材", 1, 2, 0, "條", 20, "X"),
+        ("紙杯火箭", "彩色貼紙（已裁切）", "課程_耗材", 1, 1, 0, "張", 10, "O", "彩色貼紙_A4", 1 / 8, "張", "裁切貼紙", "每張 A4 裁成 8 小張"),
+        ("紙杯火箭", "剪刀", "教室_設備暨物品", 1, 1, 0, "把", 2, "X"),
+        ("示範-紙杯火箭", "火箭示範組", "課程_非耗材", 0, 0, 1, "組", 0, "O", "紙杯_7oz", 2, "個", "製作火箭示範組", "組裝兩個紙杯與橡皮筋"),
+        ("示範-紙杯火箭", "火箭示範組", "課程_非耗材", 0, 0, 1, "組", 0, "O", "橡皮筋_18#", 2, "條", "製作火箭示範組", "組裝兩個紙杯與橡皮筋"),
+        ("禮物", "彈力球", "課程_耗材", 1, 1, 0, "顆", 5, "X"),
+        ("學習單", "學習單_1-1", "課程_耗材", 1, 1, 0, "張", 5, "X"),
+    ],
+    "1-2": [
+        ("色水實驗", "量杯_500mL", "教室_共用器材", 4, 1, 0, "個", 2, "X"),
+        ("色水實驗", "色素水_藍色", "課程_耗材", 1, 20, 0, "毫升", 20, "O", "色素粉_藍色", 0.01, "公克", "調配藍色色素水", "每 1 公克色素粉加水 100 毫升"),
+        ("示範-色水實驗", "色素水_藍色", "課程_耗材", 0, 0, 50, "毫升", 1, "O", "色素粉_藍色", 0.01, "公克", "調配藍色色素水", "每 1 公克色素粉加水 100 毫升"),
+        ("色水實驗", "滴管", "課程_非耗材", 1, 1, 0, "支", 2, "X"),
+        ("色水實驗", "剪刀", "教室_設備暨物品", 2, 1, 0, "把", 1, "X"),
+        ("禮物-常態", "彈力球", "課程_耗材", 1, 1, 0, "顆", 5, "X"),
+        ("禮物-營隊", "營隊徽章", "課程_耗材", 1, 1, 0, "個", 5, "X"),
+    ],
+}
+
+
+def sample_workbook(code):
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "總表 ver.2"
+    ws["A2"], ws["A3"] = "站-堂（課號）", code
+    for c, h in enumerate(HEADER, start=1):
+        ws.cell(10, c, h)
+    for r, row in enumerate(SAMPLE[code], start=11):
+        exp, name, cat, d, e, f, unit, h, j, *proc = row
+        values = [exp, name, cat, d, e, f, unit, h, None, j]
+        if proc:
+            raw, ratio, raw_unit, title, method = proc
+            values += [raw, ratio, raw_unit, title, method]
+        for c, v in enumerate(values, start=1):
+            ws.cell(r, c, v)
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return buf
 
 
 @click.command("seed")
@@ -48,60 +82,31 @@ def seed_command():
     click.echo("已建立範例資料，所有帳號密碼皆為 1234：" + ", ".join(u[0] for u in USERS))
 
 
-def seed(conn, today=None):
-    today = today or date.today()
+def seed(conn):
     for username, name, role in USERS:
         create_user(conn, username, name, role, "1234")
     uid = {r["username"]: r["id"] for r in conn.execute("SELECT id, username FROM users")}
+    for code in SAMPLE:
+        importer.import_parsed(conn, importer.read_workbook(sample_workbook(code), f"材料總表_{code}.xlsx"), uid["designer"])
 
-    ids = {}
-    for code, name, spec, unit, kind, safety, src, ratio, steps, loc in MATERIALS:
-        cur = conn.execute(
-            """INSERT INTO materials (code, name, spec, unit, kind, safety_stock, source_material_id,
-               source_ratio, process_steps, location) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (code, name, spec, unit, kind, safety, ids.get(src), ratio, steps, loc),
-        )
-        ids[code] = cur.lastrowid
-    for code, qty in [("M001", 30), ("M002", 60), ("M003", 120), ("M004", 40), ("M005", 15),
-                      ("M006", 30), ("M007", 8), ("M008", 4), ("M009", 6)]:
-        svc.record_move(conn, ids[code], qty, "adjust", note="期初庫存", user_id=uid["warehouse"])
+    room = conn.execute("INSERT INTO classrooms (name, location) VALUES ('台北教室', '台北')").lastrowid
+    plan = conn.execute(
+        """INSERT INTO plans (name, year, season, classroom_id, room_count, capacity, class_count, total_students,
+           teacher_count, categories, status, created_by)
+           VALUES ('2027 春季班 台北', 2027, '春季班', ?, 2, 20, 4, 72, 2, ?, 'active', ?)""",
+        (room, ",".join(svc.CATEGORIES), uid["office"]),
+    ).lastrowid
+    for lesson in conn.execute("SELECT id FROM lessons ORDER BY code").fetchall():
+        conn.execute("INSERT INTO plan_lessons (plan_id, lesson_id) VALUES (?, ?)", (plan, lesson["id"]))
 
-    cur = conn.execute(
-        "INSERT INTO courses (code, name, designer_id, description) VALUES (?, ?, ?, ?)",
-        ("C101", "創客小夜燈", uid["designer"], "三堂課完成一盞木作 LED 小夜燈"),
-    )
-    course_id = cur.lastrowid
-    lesson_ids = []
-    for seq, (title, lines) in enumerate(LESSONS, start=1):
-        lid = conn.execute("INSERT INTO lessons (course_id, seq, title) VALUES (?, ?, ?)", (course_id, seq, title)).lastrowid
-        lesson_ids.append(lid)
-        for code, qty, basis, waste in lines:
-            conn.execute(
-                "INSERT INTO lesson_materials (lesson_id, material_id, qty, basis, waste_pct) VALUES (?, ?, ?, ?, ?)",
-                (lid, ids[code], qty, basis, waste),
-            )
+    stock = {"紙杯_7oz": 100, "橡皮筋_18#": 300, "彩色貼紙_A4": 5, "剪刀": 30, "彈力球": 40,
+             "量杯_500mL": 6, "色素粉_藍色": 50, "滴管": 20}
+    for name, qty in stock.items():
+        mid = conn.execute("SELECT id FROM materials WHERE name = ?", (name,)).fetchone()["id"]
+        svc.record_move(conn, mid, qty, "adjust", note="期初庫存", user_id=uid["warehouse"])
+    conn.execute("UPDATE materials SET safety_stock = 50 WHERE name = '橡皮筋_18#'")
 
-    rooms = {}
-    for name, loc in [("創客教室 A", "3F"), ("創客教室 B", "3F")]:
-        rooms[name] = conn.execute("INSERT INTO classrooms (name, location) VALUES (?, ?)", (name, loc)).lastrowid
-        for code, qty in [("M008", 6), ("M009", 24)]:
-            conn.execute(
-                "INSERT INTO classroom_equipment (classroom_id, material_id, standard_qty) VALUES (?, ?, ?)",
-                (rooms[name], ids[code], qty),
-            )
-    svc.create_equipment_check(
-        conn, rooms["創客教室 A"], today.isoformat(),
-        {ids["M008"]: (5, 1, 0, "一支加熱不穩"), ids["M009"]: (22, 0, 2, "")}, uid["teacher"],
-    )
-
-    for name, room, students, start in [("週一班", "創客教室 A", 24, 2), ("週三班", "創客教室 B", 18, 4)]:
-        gid = conn.execute(
-            """INSERT INTO class_groups (name, course_id, classroom_id, teacher_id, student_count, group_size)
-               VALUES (?, ?, ?, ?, ?, 4)""",
-            (name, course_id, rooms[room], uid["teacher"], students),
-        ).lastrowid
-        for i, lid in enumerate(lesson_ids):
-            conn.execute(
-                "INSERT INTO sessions (class_group_id, lesson_id, date) VALUES (?, ?, ?)",
-                (gid, lid, (today + timedelta(days=start + 7 * i)).isoformat()),
-            )
+    for name, qty in [("量杯_500mL", 10), ("剪刀", 20)]:
+        mid = conn.execute("SELECT id FROM materials WHERE name = ?", (name,)).fetchone()["id"]
+        conn.execute("INSERT INTO classroom_equipment (classroom_id, material_id, standard_qty) VALUES (?, ?, ?)",
+                     (room, mid, qty))

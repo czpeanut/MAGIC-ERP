@@ -1,19 +1,18 @@
-from datetime import date, timedelta
+import io
 
+import openpyxl
 import pytest
 
-from magic_erp import create_app, services as svc
+from magic_erp import create_app, importer, services as svc
 from magic_erp.db import get_db
-from magic_erp.seed import seed
-
-TODAY = date.today()
+from magic_erp.seed import HEADER, seed
 
 
 @pytest.fixture
 def app(tmp_path):
     app = create_app({"TESTING": True, "DATABASE": str(tmp_path / "test.sqlite3")})
     with app.app_context():
-        seed(get_db(), TODAY)
+        seed(get_db())
         get_db().commit()
     return app
 
@@ -24,167 +23,306 @@ def conn(app):
         yield get_db()
 
 
-def mid(conn, code):
-    return conn.execute("SELECT id FROM materials WHERE code = ?", (code,)).fetchone()["id"]
+def mid(conn, name):
+    return conn.execute("SELECT id FROM materials WHERE name = ?", (name,)).fetchone()["id"]
 
 
-def first_session(conn, class_name="週一班"):
-    return conn.execute(
-        """SELECT s.id FROM sessions s JOIN class_groups cg ON cg.id = s.class_group_id
-           JOIN lessons l ON l.id = s.lesson_id WHERE cg.name = ? ORDER BY l.seq""",
-        (class_name,),
-    ).fetchone()["id"]
+def lid(conn, code):
+    return conn.execute("SELECT id FROM lessons WHERE code = ?", (code,)).fetchone()["id"]
 
 
-def test_line_requirement_bases():
-    assert svc.line_requirement(2, "per_student", 10, 24, 4) == 53  # 48 × 1.1 = 52.8 → 53
-    assert svc.line_requirement(1, "per_group", 0, 18, 4) == 5      # ⌈18/4⌉
-    assert svc.line_requirement(3, "per_class", 0, 30, 4) == 3
-    assert svc.line_requirement(0.1, "per_student", 0, 30, 4) == 3  # 浮點誤差不多進一
+def plan(conn):
+    return conn.execute("SELECT * FROM plans").fetchone()
 
 
-def test_session_requirements(conn):
-    reqs = svc.session_requirements(conn, first_session(conn))
-    assert reqs == {mid(conn, "M003"): 53, mid(conn, "M004"): 24, mid(conn, "M007"): 6}
+def demand_map(conn, code):
+    rows, errors = svc.lesson_demand(conn, plan(conn), lid(conn, code))
+    assert not errors
+    return {(r["name"], r["category"]): r["qty"] for r in rows}
 
 
-def test_pick_issue_and_close(conn):
-    sid = first_session(conn)
-    pick = svc.create_pick_list(conn, sid)
-    assert svc.create_pick_list(conn, sid) == pick  # 重複產生回傳同一張
-    svc.issue_pick_list(conn, pick, {mid(conn, "M004"): 20})
-    assert svc.stock_on_hand(conn, mid(conn, "M003")) == 120 - 53
-    assert svc.stock_on_hand(conn, mid(conn, "M004")) == 40 - 20
-    assert svc.stock_on_hand(conn, mid(conn, "M007")) == 8 - 6
-    svc.close_pick_list(conn, pick, {mid(conn, "M003"): 3})
-    assert svc.stock_on_hand(conn, mid(conn, "M007")) == 8  # 非耗材預設全數歸還
-    assert svc.stock_on_hand(conn, mid(conn, "M003")) == 120 - 50
-    assert conn.execute("SELECT status FROM sessions WHERE id = ?", (sid,)).fetchone()[0] == "done"
+def report_map(conn):
+    rows, _ = svc.purchase_report(conn)
+    return {r["material"]["name"]: r for r in rows}
 
 
-def test_issue_rejects_insufficient_stock(conn):
-    pick = svc.create_pick_list(conn, first_session(conn))
+def workbook(code, rows, extra_sheets=None):
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "總表 ver.2"
+    ws["A3"] = code
+    for c, h in enumerate(HEADER, start=1):
+        ws.cell(10, c, h)
+    for r, values in enumerate(rows, start=11):
+        for c, v in enumerate(values, start=1):
+            ws.cell(r, c, v)
+    if extra_sheets:
+        extra_sheets(wb)
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return buf
+
+
+def do_import(conn, buf, name="test.xlsm", **kw):
+    return importer.import_parsed(conn, importer.read_workbook(buf, name), **kw)
+
+
+# 公式（與 Excel 巨集相同）---------------------------------------------------
+
+P = {"capacity": 20, "room_count": 2, "class_count": 4, "total_students": 72, "teacher_count": 2}
+
+
+def line(cat, d, e, f, h):
+    return {"category": cat, "group_size": d, "per_group": e, "per_class": f, "extra": h}
+
+
+def test_line_qty_formulas():
+    assert svc.line_qty(line("教室_設備暨物品", 2, 1, 0, 1), P) == (21, None)        # 1/2×20×2+1
+    assert svc.line_qty(line("課程_非耗材", 0, 0, 3, 1), P) == (7, None)              # 3×2+1
+    assert svc.line_qty(line("課程_耗材", 1, 2, 0, 10), P)[0] == pytest.approx(162.8)  # 2×(72+2)×1.1
+    assert svc.line_qty(line("生鮮", 0, 0, 50, 1), P) == (350, None)                  # 50×(4+2+1)
+    assert svc.line_qty(line("課程_耗材", 0, 1, 0, 0), P)[1]                          # 幾人一組=0 無法計算
+    assert svc.ceil(0.1 * 30) == 3 and svc.ceil(2.00001) == 3 and svc.ceil(2.0000001) == 2  # 同 Excel 先 Round(x, 6)
+
+
+def test_season_gift_filter():
+    assert svc.usage_from_experiment("禮物-常態") == "gift_regular"
+    assert svc.usage_from_experiment("示範-紙杯火箭") == "demo"
+    assert svc.usage_included("gift_regular", "春季班") and not svc.usage_included("gift_regular", "夏令營")
+    assert svc.usage_included("gift_camp", "冬令營") and not svc.usage_included("gift_camp", "秋季班")
+    assert svc.usage_included("gift_camp", "") and svc.usage_included("gift", "夏令營")
+
+
+def test_lesson_demand_matches_excel(conn):
+    assert demand_map(conn, "1-1") == {
+        ("紙杯_7oz", "課程_耗材"): 163, ("橡皮筋_18#", "課程_耗材"): 178, ("彩色貼紙（已裁切）", "課程_耗材"): 82,
+        ("剪刀", "教室_設備暨物品"): 42, ("火箭示範組", "課程_非耗材"): 2, ("彈力球", "課程_耗材"): 78,
+        ("學習單_1-1", "課程_耗材"): 78,
+    }
+    d = demand_map(conn, "1-2")
+    # 同加工標題的上課用 1776 + 示範用 350 都要算（Excel 會因加工標題去重而漏掉示範用）
+    assert d[("色素水_藍色", "課程_耗材")] == 2126
+    assert d[("彈力球", "課程_耗材")] == 78           # 春季班納入禮物-常態
+    assert ("營隊徽章", "課程_耗材") not in d          # 排除禮物-營隊
+
+
+def test_purchase_report(conn):
+    r = report_map(conn)
+    assert r["剪刀"]["demand"] == 42 and r["剪刀"]["shortage"] == 12         # 跨堂沿用取最大 42，庫存 30
+    assert r["彈力球"]["shortage"] == 156 - 40
+    assert r["色素水_藍色"]["action"] == "process"
+    assert r["色素粉_藍色"]["derived"] == 22 and r["色素粉_藍色"]["shortage"] == 0   # 原料庫存 50 有扣
+    assert r["紙杯_7oz"]["derived"] == 4 and r["紙杯_7oz"]["shortage"] == 167 - 100  # 示範組衍生 2×2
+    assert r["橡皮筋_18#"]["shortage"] == 0                                    # 182 + 安全 50 < 300
+    assert r["彩色貼紙_A4"]["derived"] == 11 and r["彩色貼紙_A4"]["shortage"] == 6
+    conn.execute("UPDATE plans SET reuse_fixed = 0")
+    assert report_map(conn)["剪刀"]["demand"] == 63                          # Excel 模式：每堂各算
+
+
+def test_shipment_flow_and_reuse(conn):
+    p = plan(conn)
+    s1 = svc.create_shipment(conn, p["id"], lid(conn, "1-1"))
+    lines = {l["material_id"]: l for l in conn.execute("SELECT * FROM shipment_lines WHERE shipment_id = ?", (s1,))}
     with pytest.raises(svc.BusinessError, match="庫存不足"):
-        svc.issue_pick_list(conn, pick, {mid(conn, "M003"): 999})
-    assert svc.stock_on_hand(conn, mid(conn, "M004")) == 40  # 全部失敗，不會部分扣帳
+        svc.ship_shipment(conn, s1)
+    svc.ship_shipment(conn, s1, {l["id"]: 0 for l in lines.values()} | {lines[mid(conn, "剪刀")]["id"]: 30})
+    assert svc.stock_on_hand(conn, mid(conn, "剪刀")) == 0
+    svc.receive_shipment(conn, s1, [lines[mid(conn, "剪刀")]["id"]])
+    svc.approve_shipment(conn, s1, 1)
+    s = conn.execute("SELECT * FROM shipments WHERE id = ?", (s1,)).fetchone()
+    assert s["status"] == "received" and s["approved_by"] == 1
+    # 1-2 的剪刀需求 21，本計畫已出 30 → 不再出貨剪刀
+    s2 = svc.create_shipment(conn, p["id"], lid(conn, "1-2"))
+    names = {r["name"] for r in conn.execute(
+        "SELECT m.name FROM shipment_lines sl JOIN materials m ON m.id = sl.material_id WHERE shipment_id = ?", (s2,))}
+    assert "剪刀" not in names and "滴管" in names
+    # 已出貨的 1-1 不再列入需求；剪刀還差 42 − 30 = 12
+    r = report_map(conn)
+    assert r["剪刀"]["demand"] == 12 and r["紙杯_7oz"]["lessons"] == []
 
 
-def test_requirement_report(conn):
-    rows = {r["material"]["code"]: r for r in svc.requirement_report(
-        conn, TODAY.isoformat(), (TODAY + timedelta(days=30)).isoformat())}
-    # 電池：週一班 24 × 2 堂 + 週三班 18 × 2 堂 = 84，安全存量 50，庫存 40 → 缺 94
-    assert rows["M004"]["demand"] == 84
-    assert rows["M004"]["shortage"] == 94 and rows["M004"]["action"] == "採購"
-    # 三用電表為非耗材：取單日最高用量（6 組），庫存 8 足夠
-    assert rows["M007"]["demand"] == 6 and rows["M007"]["shortage"] == 0
-    # 小板需加工：需求 ⌈24×4×1.05⌉=101 + ⌈18×4×1.05⌉=76 = 177，+40 安全 − 60 庫存 = 157
-    assert rows["M002"]["shortage"] == 157 and rows["M002"]["action"] == "開加工單"
-    # 原料大板：157 × 0.125 = 19.625 衍生需求
-    assert rows["M001"]["derived"] == pytest.approx(19.625)
-    # 共用器材不列入課堂需求分析
-    assert "M008" not in rows
-
-
-def test_process_flow_and_reservation(conn):
-    small, big = mid(conn, "M002"), mid(conn, "M001")
-    oid = svc.create_process_order(conn, small, 80)
-    rows = {r["material"]["code"]: r for r in svc.requirement_report(conn, "2000-01-01", "2000-01-02")}
-    assert rows["M001"]["reserved"] == 10 and rows["M002"]["incoming"] == 80
+def test_process_multi_raw_and_self_input(conn):
+    rid = conn.execute("SELECT id FROM recipes WHERE title = '製作火箭示範組'").fetchone()["id"]
+    oid = svc.create_process_order(conn, rid, 3)
+    assert report_map(conn)["紙杯_7oz"]["reserved"] == 6
     svc.start_process(conn, oid)
-    assert svc.stock_on_hand(conn, big) == 30 - 10
-    svc.finish_process(conn, oid, 78)
+    assert svc.stock_on_hand(conn, mid(conn, "紙杯_7oz")) == 94
+    assert svc.stock_on_hand(conn, mid(conn, "橡皮筋_18#")) == 294
+    svc.finish_process(conn, oid, 3)
     svc.confirm_process(conn, oid)
-    assert svc.stock_on_hand(conn, small) == 60 + 78
-    with pytest.raises(svc.BusinessError):
-        svc.confirm_process(conn, oid)
-    with pytest.raises(svc.BusinessError, match="不是加工品"):
-        svc.create_process_order(conn, big, 1)
+    assert svc.stock_on_hand(conn, mid(conn, "火箭示範組")) == 3
+
+    rep = do_import(conn, workbook("9-1", [
+        ("材料", "月相材料包", "課程_非耗材", 1, 1, 0, "組", 2, None, "O", "厚夾鏈袋", 1, "個", "檢查分裝", "檢查缺件"),
+        ("材料", "月相材料包", "課程_非耗材", 1, 1, 0, "組", 2, None, "O", "月相材料包", 1, "組", "檢查分裝", "檢查缺件"),
+    ]))
+    assert any("採購後再加工" in w for w in rep["warnings"])
+    rc = conn.execute("SELECT * FROM recipes WHERE title = '檢查分裝'").fetchone()
+    assert rc["self_input"] == 1 and len(svc.recipe_inputs(conn, rc["id"])) == 1
+    svc.record_move(conn, mid(conn, "厚夾鏈袋"), 5, "purchase")
+    oid = svc.create_process_order(conn, rc["id"], 5)
+    svc.start_process(conn, oid)
+    svc.finish_process(conn, oid, 5)
+    svc.confirm_process(conn, oid)
+    assert svc.stock_on_hand(conn, mid(conn, "月相材料包")) == 0  # 分裝不增加產物庫存
 
 
-def test_stocktake_posts_differences(conn):
-    st = svc.create_stocktake(conn, TODAY.isoformat())
-    conn.execute(
-        "UPDATE stocktake_lines SET counted_qty = 35 WHERE stocktake_id = ? AND material_id = ?",
-        (st, mid(conn, "M004")),
-    )
-    svc.record_move(conn, mid(conn, "M004"), 10, "purchase")  # 盤點期間入庫不影響差異
-    svc.post_stocktake(conn, st)
-    assert svc.stock_on_hand(conn, mid(conn, "M004")) == 45
-    assert svc.stock_on_hand(conn, mid(conn, "M003")) == 120  # 未盤項目不調整
-    with pytest.raises(svc.BusinessError):
-        svc.post_stocktake(conn, st)
+def test_import_rules(conn):
+    rows = [
+        ("實驗A", "色素水", "課程_耗材", 1, 0.1, 0, "毫升", 20, None, "O", "色素粉", 0.01, "公克", "調色", "加水"),
+        ("實驗A", "色素水", "課程_耗材", 1, 0.1, 0, "毫升", 20, None, "O", "滴瓶", 0.02, "個", "調色", "加水"),
+        ("示範-實驗A", "色素水", "課程_耗材", 0, 0, 1, "毫升", 1, None, "O", "色素粉", 0.01, "公克", "調色", "加水"),
+        ("示範-實驗A", "色素水", "課程_耗材", 0, 0, 1, "毫升", 1, None, "O", "滴瓶", 0.02, "個", "調色", "加水"),
+        ("實驗A", "剪刀", "教室_設備暨物品", 1, 1, 0, "支", 0, None, "X"),
+        ("實驗A", "拍照用 LED燈", "教室_共用器材", 0, 0, 1, "個", 0, None, "X"),
+        ("實驗A", "拍照用LED燈", "教室_共用器材", 0, 0, 1, "個", 0, None, "X"),
+        ("實驗A", "神秘物品", "不明分類", 1, 1, 0, "個", 0, None, "X"),
+        ("實驗A", "無法計算", "課程_耗材", 0, 1, 0, "個", 0, None, "X"),
+    ]
+    rep = do_import(conn, workbook("8-1", rows))
+    assert rep["lines"] == 6  # 色素水 4 列 → 上課、示範 2 列（共用 1 個配方）
+    rc = conn.execute("SELECT id FROM recipes WHERE title = '調色'").fetchone()["id"]
+    assert {i["name"] for i in svc.recipe_inputs(conn, rc)} == {"色素粉", "滴瓶"}
+    text = " ".join(rep["warnings"] + rep["errors"])
+    assert "不是 6 種分類" in text and "疑似同物異名" in text and "無法計算" in text
+    assert "單位為「支」" in text  # 剪刀主檔單位為「把」
+    # 重新匯入會取代該站-堂的總表列
+    rep = do_import(conn, workbook("8-1", rows[4:5]))
+    assert conn.execute("SELECT COUNT(*) FROM bom_lines WHERE lesson_id = ?", (lid(conn, "8-1"),)).fetchone()[0] == 1
 
 
-def test_equipment_replenish(conn):
-    status = {e["code"]: e for e in svc.equipment_status(conn) if e["classroom"] == "創客教室 A"}
-    assert status["M008"]["shortfall"] == 1 and status["M009"]["shortfall"] == 2
-    svc.replenish_equipment(conn, status["M009"]["line_id"])
-    assert svc.stock_on_hand(conn, mid(conn, "M009")) == 4
-    after = {e["code"]: e for e in svc.equipment_status(conn) if e["classroom"] == "創客教室 A"}
-    assert after["M009"]["replenished"] and after["M009"]["good"] == 24
-    with pytest.raises(svc.BusinessError):
-        svc.replenish_equipment(conn, status["M009"]["line_id"])
+def test_import_missing_code_uses_filename(conn):
+    rep = do_import(conn, workbook(None, [("x", "鉛筆", "課程_耗材", 1, 1, 0, "支", 0, None, "X")]), "材料總表_7-4_20261116.xlsm")
+    assert rep["lesson"] == "7-4" and rep["warnings"]
+    rep = do_import(conn, workbook(None, []), "random.xlsx")
+    assert rep["errors"]
 
+
+def test_import_params_and_stock(conn):
+    def extra(wb):
+        info = wb.create_sheet("教室備料資訊")
+        for r, (k, v) in enumerate([("開設年度", 2027), ("開設季度", "夏令營"), ("開設教室", "新竹教室"),
+                                    ("資料建檔日期", None), ("材料份數計算", None), ("開設教室總數", 1),
+                                    ("單班容納人數", 16), ("開設班/梯數", 2), ("上課總人數", 30), ("備課講師人數", 1)], start=1):
+            info.cell(r, 1, k)
+            info.cell(r, 2, v)
+        info["D6"], info["E6"] = True, "課程_耗材"
+        info["D7"], info["E7"] = False, "生鮮"
+        st = wb.create_sheet("一點_庫存表")
+        st["A6"], st["B6"] = "鉛筆", 12
+    rep = do_import(conn, workbook("6-1", [("x", "鉛筆", "課程_耗材", 1, 1, 0, "支", 0, None, "X")], extra), create_plan=True)
+    p = conn.execute("SELECT * FROM plans WHERE id = ?", (rep["plan_id"],)).fetchone()
+    assert p["season"] == "夏令營" and p["capacity"] == 16 and p["categories"] == "課程_耗材"
+    st_id, _ = importer.stock_counts_to_stocktake(conn, [rep])
+    svc.post_stocktake(conn, st_id)
+    assert svc.stock_on_hand(conn, mid(conn, "鉛筆")) == 12
+
+
+def test_stocktake_plan_scope_includes_raw(conn):
+    ids = svc.lesson_materials(conn, [lid(conn, "1-1")])
+    assert mid(conn, "彩色貼紙_A4") in ids and mid(conn, "色素粉_藍色") not in ids
+
+
+def test_prep_sheet(conn):
+    rows, errors = svc.prep_sheet(conn, lid(conn, "1-2"), 18, "春季班")
+    got = {(r["name"], r["qty"]) for r in rows}
+    assert ("色素水_藍色", 360) in got and ("色素水_藍色", 50) in got and ("量杯_500mL", 5) in got
+    assert not any(r["name"] == "營隊徽章" for r in rows)
+
+
+# 網頁 ---------------------------------------------------------------------
 
 def login(client, username):
     client.post("/login", data={"username": username, "password": "1234"})
 
 
-PAGES = ["/", "/materials", "/materials/1", "/courses", "/courses/1", "/classes", "/classes/1", "/stock",
-         "/stocktakes", "/requirements", "/requirements?format=csv", "/process", "/classrooms",
-         "/classrooms/1", "/picks"]
+PAGES = ["/", "/import", "/lessons", "/lessons/1", "/lessons/1/prep?students=20", "/lessons/1/prep?students=20&print=1",
+         "/lessons/1/export", "/recipes", "/recipes/1", "/materials", "/materials/1", "/plans", "/plans/1",
+         "/plans/1?lesson=1", "/purchase", "/purchase?format=csv", "/process", "/shipments", "/stock", "/stocktakes",
+         "/classrooms", "/classrooms/1"]
 
 
-@pytest.mark.parametrize("user", ["admin", "designer", "warehouse", "teacher", "office"])
+@pytest.mark.parametrize("user", ["admin", "designer", "warehouse", "site", "office"])
 def test_pages_render(app, user):
     client = app.test_client()
     login(client, user)
     for page in PAGES:
-        assert client.get(page).status_code == 200, page
+        expected = 403 if page == "/import" and user in ("warehouse", "site") else 200
+        assert client.get(page).status_code == expected, page
 
 
-def test_login_required_and_roles(app):
+def test_permissions(app):
     client = app.test_client()
     assert client.get("/stock").status_code == 302
-    login(client, "teacher")
+    login(client, "site")
     assert client.post("/stock", data={"material_id": 1, "qty": 5}).status_code == 403
+    assert client.get("/import").status_code == 403
     assert client.get("/users").status_code == 403
 
 
-def test_web_pick_flow(app):
+def test_web_import_dry_run_and_commit(app):
+    client = app.test_client()
+    login(client, "designer")
+    data = lambda: {"files": (workbook("5-1", [("x", "新材料", "課程_耗材", 1, 1, 0, "個", 0, None, "X")]), "a.xlsm"),
+                    "dry_run": "1"}
+    page = client.post("/import", data=data(), content_type="multipart/form-data").get_data(as_text=True)
+    assert "試匯入結果" in page
+    with app.app_context():
+        assert not get_db().execute("SELECT 1 FROM lessons WHERE code = '5-1'").fetchone()
+    d = data()
+    d.pop("dry_run")
+    assert "匯入完成" in client.post("/import", data=d, content_type="multipart/form-data").get_data(as_text=True)
+    with app.app_context():
+        assert get_db().execute("SELECT 1 FROM lessons WHERE code = '5-1'").fetchone()
+
+
+def test_export_roundtrip(app):
+    client = app.test_client()
+    login(client, "designer")
+    with app.app_context():
+        conn = get_db()
+        before = demand_map(conn, "1-2")
+        lesson_id = lid(conn, "1-2")
+    data = client.get(f"/lessons/{lesson_id}/export").data
+    with app.app_context():
+        conn = get_db()
+        conn.execute("DELETE FROM bom_lines WHERE lesson_id = ?", (lesson_id,))
+        do_import(conn, io.BytesIO(data), "export.xlsx")
+        assert demand_map(conn, "1-2") == before
+
+
+def test_web_shipment_flow(app):
     client = app.test_client()
     login(client, "office")
     with app.app_context():
-        sid = first_session(get_db())
-    resp = client.post(f"/sessions/{sid}/pick")
-    assert resp.status_code == 302
-    pid = int(resp.headers["Location"].rstrip("/").split("/")[-1])
-    assert "53" in client.get(f"/picks/{pid}").get_data(as_text=True)
-    assert client.get(f"/picks/{pid}/print").status_code == 200
-    client.post(f"/picks/{pid}/issue", data={})
-    page = client.get(f"/picks/{pid}").get_data(as_text=True)
-    assert "已發料" in page
-    login(client, "teacher")
-    client.post(f"/picks/{pid}/close", data={})
-    assert "已結案" in client.get(f"/picks/{pid}").get_data(as_text=True)
-
-
-def test_business_error_is_flashed(app):
-    client = app.test_client()
+        conn = get_db()
+        pid, lesson_id = plan(conn)["id"], lid(conn, "1-2")
+        for name in ("色素水_藍色", "滴管", "彈力球", "量杯_500mL"):
+            svc.record_move(conn, mid(conn, name), 5000, "purchase")
+        conn.commit()
+    resp = client.post(f"/plans/{pid}/lessons/{lesson_id}/shipment")
+    sid = int(resp.headers["Location"].rstrip("/").split("/")[-1])
     login(client, "warehouse")
-    resp = client.post("/process", data={"material_id": 1, "qty": 5}, follow_redirects=True)
-    assert "不是加工品" in resp.get_data(as_text=True)
+    client.post(f"/shipments/{sid}/ship", data={})
+    login(client, "site")
+    assert "三點確認收貨" in client.get(f"/shipments/{sid}").get_data(as_text=True)
+    client.post(f"/shipments/{sid}/receive", data={})
+    assert "三點已確認" in client.get(f"/shipments/{sid}").get_data(as_text=True)
+    assert client.get(f"/shipments/{sid}/print").status_code == 200
 
 
-def test_csv_import(app):
-    import io
-
+def test_material_merge(app):
     client = app.test_client()
-    login(client, "warehouse")
-    csv_text = "料號,品名,規格,單位,類別,安全存量,期初庫存\nX01,砂紙,#240,張,耗材,10,50\nM003,LED 燈珠,5mm 暖光,顆,耗材,100,\n"
-    client.post("/materials/import", data={"file": (io.BytesIO(csv_text.encode("utf-8-sig")), "m.csv")},
-                content_type="multipart/form-data")
+    login(client, "designer")
     with app.app_context():
         conn = get_db()
-        assert svc.stock_on_hand(conn, mid(conn, "X01")) == 50
-        assert conn.execute("SELECT spec FROM materials WHERE code = 'M003'").fetchone()[0] == "5mm 暖光"
+        do_import(conn, workbook("4-1", [("x", "拍照用 LED燈", "教室_共用器材", 0, 0, 1, "個", 0, None, "X"),
+                                          ("y", "拍照用LED燈", "教室_共用器材", 0, 0, 2, "個", 0, None, "X")]))
+        conn.commit()
+        a, b = mid(conn, "拍照用 LED燈"), mid(conn, "拍照用LED燈")
+    client.post(f"/materials/{b}/merge", data={"target_id": a})
+    with app.app_context():
+        conn = get_db()
+        assert not conn.execute("SELECT 1 FROM materials WHERE id = ?", (b,)).fetchone()
+        assert conn.execute("SELECT COUNT(*) FROM bom_lines WHERE material_id = ?", (a,)).fetchone()[0] == 2

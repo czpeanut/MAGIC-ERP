@@ -1,0 +1,9 @@
+<div class="card">
+<table>
+  <tr><th>確認</th><th>實驗名稱</th><th>材料項目</th><th class="n">備料數量</th><th>備料標題</th><th>課前備料</th><th>課後處理</th><th>材料分類</th><th>備註</th></tr>
+  {% for r in rows %}
+  <tr><td>☐</td><td>{{ r.experiment }}</td><td>{{ r.name }}</td><td class="n">{{ r.qty|fmt }} {{ r.unit }}</td><td>{{ r.prep_title }}</td>
+    <td class="wrap">{{ r.pre_class }}</td><td class="wrap">{{ r.post_class }}</td><td>{{ r.category }}</td><td class="wrap">{{ r.remark }}</td></tr>
+  {% endfor %}
+</table>
+</div>

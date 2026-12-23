@@ -1,0 +1,26 @@
+{% extends 'base.html' %}
+{% block title %}加工配方{% endblock %}
+{% block content %}
+<h1>加工配方</h1>
+<p class="hint">一個加工品 + 加工標題 = 一個配方，可包含多種原料（取代總表中同一品項重複多列）。各站-堂共用同一份配方。</p>
+{% if can('designer') %}
+<div class="card">
+  <form method="post" action="{{ url_for('main.recipe_create') }}" class="form-row">
+    <label>產物（加工品）<select name="product_id">{% for m in materials %}<option value="{{ m.id }}">{{ m.name }}（{{ m.unit }}）</option>{% endfor %}</select></label>
+    <label>加工標題<input name="title" required></label>
+    <label>加工方法<input name="method" size="40"></label>
+    <button>建立配方</button>
+  </form>
+</div>
+{% endif %}
+<div class="card">
+  <table>
+    <tr><th>產物</th><th>加工標題</th><th>原料（每 1 單位產物）</th><th>加工方法</th><th class="n">使用列數</th></tr>
+    {% for r in rows %}
+    <tr><td>{{ r.name }}</td><td><a href="{{ url_for('main.recipe_detail', rid=r.id) }}">{{ r.title }}</a>{% if r.self_input %} <span class="tag">採購後分裝</span>{% endif %}</td>
+      <td>{% for i in inputs[r.id] %}{{ i.name }} ×{{ i.qty_per_unit|fmt }} {{ i.unit }}{{ '、' if not loop.last }}{% else %}<span class="bad">未設定原料</span>{% endfor %}</td>
+      <td class="wrap muted">{{ r.method }}</td><td class="n">{{ r.used }}</td></tr>
+    {% else %}<tr><td colspan="5" class="muted">尚無配方</td></tr>{% endfor %}
+  </table>
+</div>
+{% endblock %}

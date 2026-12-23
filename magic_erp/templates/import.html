@@ -1,0 +1,55 @@
+{% extends 'base.html' %}
+{% block title %}匯入 Excel{% endblock %}
+{% block content %}
+<h1>匯入材料總表 Excel</h1>
+<div class="card">
+  <form method="post" enctype="multipart/form-data">
+    <div class="form-row">
+      <label>選擇檔案（可多選 .xlsm / .xlsx）<input type="file" name="files" accept=".xlsm,.xlsx" multiple required></label>
+    </div>
+    <div class="checks" style="margin:10px 0">
+      <label><input type="checkbox" name="dry_run" value="1" checked> 只檢查不寫入（試匯入）</label>
+      <label><input type="checkbox" name="create_plan" value="1"> 「教室備料資訊」有填人數時，一併建立備料計畫</label>
+      <label><input type="checkbox" name="import_stock" value="1"> 「一點_庫存表」有填庫存量時，建立盤點單草稿</label>
+    </div>
+    <button>開始匯入</button>
+  </form>
+  <p class="hint">讀取「總表 ver.2」第 10 列表頭以下的資料，A3 為站-堂（沒填時改用檔名中的 3-1 這類編號）。
+    同一站-堂重複匯入會以新檔案取代舊的總表列。需加工且有多種原料的品項（同品名、同加工標題的多列）會合併成一個加工配方。
+    建議先勾「只檢查不寫入」確認報告沒問題，再取消勾選正式匯入。</p>
+</div>
+
+{% if reports %}
+<div class="card">
+  <h2>{{ '試匯入結果（尚未寫入）' if dry_run else '匯入完成' }}</h2>
+  <table>
+    <tr><th>檔案</th><th>站-堂</th><th class="n">讀取列數</th><th class="n">總表列</th><th class="n">新增材料</th><th class="n">新增配方</th><th>結果</th></tr>
+    {% for r in reports %}
+    <tr><td>{{ r.filename }}</td><td>{{ r.lesson }}</td><td class="n">{{ r.rows }}</td><td class="n">{{ r.lines }}</td>
+      <td class="n">{{ r.materials_created|length }}</td><td class="n">{{ r.recipes_created|length }}</td>
+      <td>{% if r.errors %}<span class="tag bad">錯誤 {{ r.errors|length }}</span>{% endif %}
+          {% if r.warnings %}<span class="tag warn">警告 {{ r.warnings|length }}</span>{% endif %}
+          {% if not r.errors and not r.warnings %}<span class="tag ok">正常</span>{% endif %}
+          {% if r.plan_id and not dry_run %}<a href="{{ url_for('main.plan_detail', pid=r.plan_id) }}">備料計畫</a>{% endif %}</td></tr>
+    {% if r.errors or r.warnings %}
+    <tr><td colspan="7">
+      {% if r.errors %}<ul class="err-list">{% for e in r.errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+      {% if r.warnings %}<ul class="warn-list">{% for w in r.warnings %}<li>{{ w }}</li>{% endfor %}</ul>{% endif %}
+    </td></tr>
+    {% endif %}
+    {% endfor %}
+  </table>
+  {% if stock_warnings %}<ul class="warn-list">{% for w in stock_warnings %}<li>{{ w }}</li>{% endfor %}</ul>{% endif %}
+  {% if stocktake_id and not dry_run %}<p><a href="{{ url_for('main.stocktake_detail', sid=stocktake_id) }}">已建立盤點單草稿，前往確認並過帳 →</a></p>{% endif %}
+</div>
+{% endif %}
+
+{% if logs %}
+<div class="card">
+  <h2>匯入紀錄</h2>
+  <table><tr><th>時間</th><th>檔案</th><th>站-堂</th><th>摘要</th><th>人員</th></tr>
+  {% for l in logs %}<tr><td class="muted">{{ l.created_at }}</td><td>{{ l.filename }}</td><td>{{ l.lesson }}</td><td>{{ l.summary }}</td><td>{{ l.display_name or '' }}</td></tr>{% endfor %}
+  </table>
+</div>
+{% endif %}
+{% endblock %}

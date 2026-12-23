@@ -1,0 +1,16 @@
+{% extends 'base.html' %}
+{% block title %}出貨單{% endblock %}
+{% block content %}
+<h1>出貨單（二點清點 → 三點確認）</h1>
+<p class="hint">出貨單在「備料計畫」頁面依站-堂產生。</p>
+<div class="card">
+  <table>
+    <tr><th>#</th><th>計畫</th><th>站-堂</th><th>教室</th><th class="n">品項</th><th>狀態</th><th>簽核</th></tr>
+    {% for s in rows %}
+    <tr><td><a href="{{ url_for('main.shipment_detail', sid=s.id) }}">{{ s.id }}</a></td><td>{{ s.plan_name }}</td><td>{{ s.code }}</td><td>{{ s.classroom or '' }}</td>
+      <td class="n">{{ s.line_count }}</td><td><span class="tag {{ s.status }}">{{ SHIPMENT_STATUS[s.status] }}</span></td>
+      <td>{{ '✓' if s.approved_by else '' }}</td></tr>
+    {% else %}<tr><td colspan="7" class="muted">尚無出貨單</td></tr>{% endfor %}
+  </table>
+</div>
+{% endblock %}
