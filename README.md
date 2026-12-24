@@ -19,6 +19,16 @@ export MAGIC_ERP_DB=/path/to/magic_erp.sqlite3
 flask --app magic_erp create-user admin 管理員 admin
 ```
 
+## 在自己的電腦上開給同網路的人一起用（測試）
+
+1. 安裝 Python 3.10 以上（Windows 安裝時勾選「Add python.exe to PATH」）。
+2. 下載本專案，把資料庫檔 `magic_erp.sqlite3` 放到專案裡的 `instance/` 資料夾。
+3. 啟動：Windows 雙擊 `start-windows.bat`；Mac 雙擊 `start-mac.command`（第一次會自動安裝套件）。
+4. 視窗會顯示「其他電腦連入：http://192.168.x.x:8000」，同一個 Wi-Fi／區網的電腦用瀏覽器開這個網址。
+5. Windows 第一次啟動若跳出防火牆詢問，請勾選「私人網路」並允許。
+
+注意：這台電腦要保持開機、視窗不要關；資料都在 `instance/magic_erp.sqlite3`，請定期複製備份。
+
 ## 從 Excel 移轉
 
 1. 以 designer 或 office 帳號登入 →「匯入」。

@@ -1,4 +1,5 @@
 import os
+import secrets
 from pathlib import Path
 
 from flask import Flask
@@ -6,15 +7,24 @@ from flask import Flask
 from . import db, services
 
 
+def _instance_secret(instance_path):
+    """沒有設定 MAGIC_ERP_SECRET 時，產生一次隨機密鑰並保存在 instance/ 中。"""
+    path = Path(instance_path) / "secret_key"
+    if not path.exists():
+        path.write_text(secrets.token_hex(32), encoding="utf-8")
+    return path.read_text(encoding="utf-8").strip()
+
+
 def create_app(test_config=None):
     app = Flask(__name__, instance_relative_config=True)
     app.config.from_mapping(
-        SECRET_KEY=os.environ.get("MAGIC_ERP_SECRET", "dev-change-me"),
         DATABASE=os.environ.get("MAGIC_ERP_DB", str(Path(app.instance_path) / "magic_erp.sqlite3")),
     )
     if test_config:
         app.config.update(test_config)
     Path(app.instance_path).mkdir(parents=True, exist_ok=True)
+    if not app.config.get("SECRET_KEY"):
+        app.config["SECRET_KEY"] = os.environ.get("MAGIC_ERP_SECRET") or _instance_secret(app.instance_path)
 
     with app.app_context():
         conn = db.connect(app.config["DATABASE"])
