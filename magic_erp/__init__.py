@@ -4,7 +4,7 @@ from pathlib import Path
 
 from flask import Flask
 
-from . import db, services
+from . import db, security, services
 
 
 def _instance_secret(instance_path):
@@ -31,6 +31,7 @@ def create_app(test_config=None):
         db.init_schema(conn)
         conn.close()
 
+    security.init_app(app)
     app.teardown_appcontext(db.close_db)
     app.jinja_env.filters["fmt"] = services.fmt
     app.jinja_env.globals.update(

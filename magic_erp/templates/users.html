@@ -3,16 +3,34 @@
 {% block content %}
 <h1>帳號管理</h1>
 <div class="card">
-  <form method="post" class="form-row">
-    <label>帳號<input name="username" required></label>
+  <h2>新增帳號</h2>
+  <form method="post" class="form-row">{{ csrf_field() }}
+    <label>帳號<input name="username" required autocomplete="off"></label>
     <label>顯示名稱<input name="display_name"></label>
     <label>角色<select name="role">{% for k, v in ROLE_LABELS.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></label>
-    <label>密碼<input type="password" name="password" required></label>
+    <label>密碼（至少 8 字元，不可全數字）<input type="password" name="password" required minlength="8" autocomplete="new-password"></label>
     <button>建立</button>
   </form>
 </div>
 <div class="card">
-  <table><tr><th>帳號</th><th>名稱</th><th>角色</th></tr>
-  {% for u in rows %}<tr><td>{{ u.username }}</td><td>{{ u.display_name }}</td><td>{{ ROLE_LABELS[u.role] }}</td></tr>{% endfor %}</table>
+  <table>
+    <tr><th>帳號</th><th>名稱／角色／狀態</th><th>重設密碼</th></tr>
+    {% for u in rows %}
+    <tr class="{{ 'muted' if not u.active }}">
+      <td>{{ u.username }}{% if u.id == g.user.id %} <span class="tag">我</span>{% endif %}</td>
+      <td><form method="post" action="{{ url_for('main.user_update', uid=u.id) }}" class="form-row">{{ csrf_field() }}
+        <input type="hidden" name="action" value="save">
+        <input name="display_name" value="{{ u.display_name }}" size="10">
+        <select name="role">{% for k, v in ROLE_LABELS.items() %}<option value="{{ k }}" {{ 'selected' if u.role == k }}>{{ v }}</option>{% endfor %}</select>
+        <select name="active"><option value="1">啟用</option><option value="0" {{ 'selected' if not u.active }}>停用</option></select>
+        <button class="secondary small">儲存</button></form></td>
+      <td><form method="post" action="{{ url_for('main.user_update', uid=u.id) }}" class="form-row">{{ csrf_field() }}
+        <input type="hidden" name="action" value="reset">
+        <input type="password" name="password" placeholder="新密碼" minlength="8" required autocomplete="new-password" size="10">
+        <button class="secondary small">重設</button></form></td>
+    </tr>
+    {% endfor %}
+  </table>
+  <p class="hint">離職或不再使用的帳號請改為「停用」，不要刪除，以保留歷史紀錄的經手人。</p>
 </div>
 {% endblock %}

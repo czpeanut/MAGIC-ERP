@@ -4,7 +4,7 @@
 <h1>盤點單 #{{ st.id }}　{{ st.date }} <span class="tag {{ st.status }}">{{ '已過帳' if st.status == 'posted' else '盤點中' }}</span></h1>
 {% if st.note %}<p class="hint">{{ st.note }}</p>{% endif %}
 {% set editable = st.status == 'draft' and can('warehouse') %}
-<form method="post">
+<form method="post">{{ csrf_field() }}
 <div class="card">
   <p class="hint no-print">依儲位排序，可列印後到倉庫清點。空白＝未盤（過帳時不調整）。 <a href="javascript:print()">列印</a></p>
   <table>

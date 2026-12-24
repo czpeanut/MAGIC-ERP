@@ -11,7 +11,7 @@
     {% else %}<tr><td colspan="2" class="bad">尚未設定原料</td></tr>{% endfor %}
   </table>
   {% if can('designer') %}
-  <form method="post" class="form-row" style="margin-top:8px">
+  <form method="post" class="form-row" style="margin-top:8px">{{ csrf_field() }}
     <input type="hidden" name="action" value="input">
     <label>原料<select name="raw_id">{% for m in materials %}<option value="{{ m.id }}">{{ m.name }}（{{ m.unit }}）</option>{% endfor %}</select></label>
     <label>每 1 單位產物用量（0＝移除）<input type="number" step="any" name="qty_per_unit" required></label>
@@ -22,7 +22,7 @@
 </div>
 {% if can('designer') %}
 <div class="card">
-  <form method="post" class="form-row">
+  <form method="post" class="form-row">{{ csrf_field() }}
     <label>加工標題<input name="title" value="{{ rc.title }}" required></label>
     <label>加工方法<textarea name="method" rows="3" cols="60">{{ rc.method }}</textarea></label>
     <button>儲存</button>

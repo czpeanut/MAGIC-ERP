@@ -11,7 +11,7 @@
       <td>{% if l.shipment_id %}<a href="{{ url_for('main.shipment_detail', sid=l.shipment_id) }}"><span class="tag {{ l.shipment_status }}">{{ SHIPMENT_STATUS[l.shipment_status] }}</span> #{{ l.shipment_id }}</a>{% endif %}</td>
       <td><a href="?lesson={{ l.id }}#preview">試算出貨量</a>
         {% if not l.shipment_id and can('office', 'warehouse') %}
-        <form class="inline" method="post" action="{{ url_for('main.shipment_create', pid=plan.id, lid=l.id) }}"><button class="small">產生出貨單</button></form>{% endif %}</td></tr>
+        <form class="inline" method="post" action="{{ url_for('main.shipment_create', pid=plan.id, lid=l.id) }}">{{ csrf_field() }}<button class="small">產生出貨單</button></form>{% endif %}</td></tr>
     {% else %}<tr><td colspan="3" class="muted">尚未加入站-堂</td></tr>{% endfor %}
   </table>
   <p><a href="{{ url_for('main.purchase', plan=plan.id) }}">此計畫的採購／加工需求 →</a></p>
@@ -31,9 +31,9 @@
 {% if can('office') %}
 <div class="card">
   <h2>計畫參數</h2>
-  <form method="post">{% include '_plan_form.html' %}<p><button>儲存</button></p></form>
+  <form method="post">{{ csrf_field() }}{% include '_plan_form.html' %}<p><button>儲存</button></p></form>
   <hr>
-  <form method="post" class="form-row">
+  <form method="post" class="form-row">{{ csrf_field() }}
     <input type="hidden" name="action" value="status">
     <label>計畫狀態<select name="status">{% for k, v in PLAN_STATUS.items() %}<option value="{{ k }}" {{ 'selected' if plan.status == k }}>{{ v }}</option>{% endfor %}</select></label>
     <button class="secondary">更新狀態</button>

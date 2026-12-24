@@ -3,7 +3,7 @@
 {% block content %}
 <h1>匯入材料總表 Excel</h1>
 <div class="card">
-  <form method="post" enctype="multipart/form-data">
+  <form method="post" enctype="multipart/form-data">{{ csrf_field() }}
     <div class="form-row">
       <label>選擇檔案（可多選 .xlsm / .xlsx）<input type="file" name="files" accept=".xlsm,.xlsx" multiple required></label>
     </div>

@@ -2,8 +2,11 @@
 
     python serve.py            # 預設 port 8000
     python serve.py 8080       # 指定 port
+    python serve.py --local    # 只接受本機連線（搭配 Cloudflare Tunnel 時使用）
+    python serve.py --https    # 外部經 HTTPS 進入時，登入 cookie 只走加密連線
 """
 
+import os
 import socket
 import sys
 
@@ -22,11 +25,18 @@ def lan_ip():
 
 
 if __name__ == "__main__":
-    port = int(sys.argv[1]) if len(sys.argv) > 1 else 8000
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    local_only = "--local" in sys.argv
+    port = int(args[0]) if args else 8000
+    if "--https" in sys.argv:
+        os.environ["MAGIC_ERP_HTTPS"] = "1"
     app = create_app()
     print("MAGIC-ERP 已啟動")
     print(f"  本機：        http://127.0.0.1:{port}")
-    print(f"  其他電腦連入：http://{lan_ip()}:{port}")
+    if local_only:
+        print("  僅限本機連線（外部請透過 Cloudflare Tunnel）")
+    else:
+        print(f"  其他電腦連入：http://{lan_ip()}:{port}")
     print(f"  資料庫：      {app.config['DATABASE']}")
     print("關閉這個視窗或按 Ctrl+C 停止。")
-    serve(app, host="0.0.0.0", port=port, threads=8)
+    serve(app, host="127.0.0.1" if local_only else "0.0.0.0", port=port, threads=8)

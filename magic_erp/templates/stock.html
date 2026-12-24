@@ -5,7 +5,7 @@
 <p class="hint">庫存＝所有異動加總（採購入庫、盤點調整、加工、出貨、撥補、報廢），所有站-堂與計畫共用。</p>
 {% if can('warehouse') %}
 <div class="card">
-  <form method="post" class="form-row">
+  <form method="post" class="form-row">{{ csrf_field() }}
     <label>類型<select name="type"><option value="purchase">採購入庫</option><option value="return">退回入庫</option><option value="scrap">報廢</option></select></label>
     <label>材料<select name="material_id">{% for m in all_materials %}<option value="{{ m.id }}">{{ m.name }}（{{ m.unit }}）</option>{% endfor %}</select></label>
     <label>數量<input type="number" step="any" name="qty" required></label>

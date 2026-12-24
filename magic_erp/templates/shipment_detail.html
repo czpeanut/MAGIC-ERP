@@ -6,7 +6,7 @@
 <div class="card">{% include '_shipment_header.html' %}</div>
 <div class="card">
 {% if s.status == 'draft' %}
-  <form method="post" action="{{ url_for('main.shipment_action', sid=s.id, action='ship') }}">
+  <form method="post" action="{{ url_for('main.shipment_action', sid=s.id, action='ship') }}">{{ csrf_field() }}
   <table>
     <tr><th>分類</th><th>儲位</th><th>材料名稱</th><th class="n">出貨量</th><th class="n">倉庫庫存</th><th class="n">二點清點數量</th><th>備註</th></tr>
     {% for l in lines %}
@@ -21,7 +21,7 @@
     <button class="secondary" formaction="{{ url_for('main.shipment_action', sid=s.id, action='regenerate') }}">依最新總表重新計算</button></p>{% endif %}
   </form>
 {% elif s.status == 'shipped' %}
-  <form method="post" action="{{ url_for('main.shipment_action', sid=s.id, action='receive') }}">
+  <form method="post" action="{{ url_for('main.shipment_action', sid=s.id, action='receive') }}">{{ csrf_field() }}
   <table>
     <tr><th>分類</th><th>材料名稱</th><th class="n">出貨量</th><th class="n">二點清點</th><th>三點清點確認</th><th>備註</th></tr>
     {% for l in lines %}
@@ -41,7 +41,7 @@
   </table>
 {% endif %}
 {% if s.status != 'draft' and not s.approved_by and can() %}
-  <form method="post" action="{{ url_for('main.shipment_action', sid=s.id, action='approve') }}"><button class="secondary">主管簽核</button></form>
+  <form method="post" action="{{ url_for('main.shipment_action', sid=s.id, action='approve') }}">{{ csrf_field() }}<button class="secondary">主管簽核</button></form>
 {% endif %}
 </div>
 {% endblock %}

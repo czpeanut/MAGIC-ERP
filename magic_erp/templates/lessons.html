@@ -4,7 +4,7 @@
 <h1>總表（站-堂材料清單）</h1>
 {% if can('designer') %}
 <div class="card">
-  <form method="post" class="form-row">
+  <form method="post" class="form-row">{{ csrf_field() }}
     <label>站-堂（課號）<input name="code" required size="6" placeholder="3-1"></label>
     <label>名稱<input name="title" size="30"></label>
     <button>新增站-堂</button>

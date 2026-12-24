@@ -10,7 +10,7 @@ from magic_erp.seed import HEADER, seed
 
 @pytest.fixture
 def app(tmp_path):
-    app = create_app({"TESTING": True, "DATABASE": str(tmp_path / "test.sqlite3")})
+    app = create_app({"TESTING": True, "CSRF_ENABLED": False, "DATABASE": str(tmp_path / "test.sqlite3")})
     with app.app_context():
         seed(get_db())
         get_db().commit()
@@ -326,3 +326,73 @@ def test_material_merge(app):
         conn = get_db()
         assert not conn.execute("SELECT 1 FROM materials WHERE id = ?", (b,)).fetchone()
         assert conn.execute("SELECT COUNT(*) FROM bom_lines WHERE material_id = ?", (a,)).fetchone()[0] == 2
+
+
+# 安全 ---------------------------------------------------------------------
+
+def csrf_from(page):
+    import re
+    return re.search(r'name="csrf_token" value="([^"]+)"', page).group(1)
+
+
+def test_csrf_required(app):
+    app.config["CSRF_ENABLED"] = True
+    client = app.test_client()
+    page = client.get("/login").get_data(as_text=True)
+    assert client.post("/login", data={"username": "warehouse", "password": "1234"}).status_code == 400
+    token = csrf_from(page)
+    assert client.post("/login", data={"username": "warehouse", "password": "1234", "csrf_token": token}).status_code == 302
+    assert client.post("/stock", data={"type": "purchase", "material_id": 1, "qty": 5}).status_code == 400
+    token = csrf_from(client.get("/stock").get_data(as_text=True))
+    resp = client.post("/stock", data={"type": "purchase", "material_id": 1, "qty": 5, "csrf_token": token})
+    assert resp.status_code == 302
+    assert client.get("/").headers["X-Frame-Options"] == "DENY"
+
+
+def test_login_lockout_and_redirect(app):
+    client = app.test_client()
+    for _ in range(5):
+        client.post("/login", data={"username": "office", "password": "wrong"})
+    assert client.post("/login", data={"username": "office", "password": "1234"}).status_code == 429
+    resp = client.post("/login?next=//evil.example", data={"username": "site", "password": "1234"})
+    assert resp.headers["Location"] == "/"
+
+
+def test_password_and_deactivate(app):
+    client = app.test_client()
+    login(client, "designer")
+    client.post("/account/password", data={"old_password": "1234", "new_password": "12345678", "confirm_password": "12345678"})
+    client.post("/account/password", data={"old_password": "1234", "new_password": "newpass99", "confirm_password": "newpass99"})
+    client.get("/logout")
+    assert client.post("/login", data={"username": "designer", "password": "newpass99"}).status_code == 302
+
+    admin = app.test_client()
+    login(admin, "admin")
+    with app.app_context():
+        uid = get_db().execute("SELECT id FROM users WHERE username = 'designer'").fetchone()["id"]
+        me = get_db().execute("SELECT id FROM users WHERE username = 'admin'").fetchone()["id"]
+    admin.post(f"/users/{uid}", data={"action": "save", "display_name": "x", "role": "designer", "active": "0"})
+    assert client.get("/lessons").status_code == 302          # 已登入的工作階段立即失效
+    assert client.post("/login", data={"username": "designer", "password": "newpass99"}).status_code == 200
+    admin.post(f"/users/{me}", data={"action": "save", "display_name": "a", "role": "admin", "active": "0"})
+    with app.app_context():
+        assert get_db().execute("SELECT active FROM users WHERE id = ?", (me,)).fetchone()[0] == 1
+    admin.post(f"/users/{uid}", data={"action": "reset", "password": "short"})
+    admin.post(f"/users/{uid}", data={"action": "reset", "password": "resetpass1"})
+    admin.post(f"/users/{uid}", data={"action": "save", "display_name": "x", "role": "designer", "active": "1"})
+    assert client.post("/login", data={"username": "designer", "password": "resetpass1"}).status_code == 302
+
+
+def test_migrates_v2_database(tmp_path):
+    import sqlite3
+    from magic_erp.db import SCHEMA
+    path = tmp_path / "old.sqlite3"
+    conn = sqlite3.connect(path)
+    conn.executescript(SCHEMA.read_text(encoding="utf-8").replace(",\n    active        INTEGER NOT NULL DEFAULT 1", ""))
+    conn.execute("INSERT INTO users (username, display_name, role, password_hash) VALUES ('a', 'a', 'admin', 'x')")
+    conn.execute("PRAGMA user_version = 2")
+    conn.commit()
+    conn.close()
+    create_app({"DATABASE": str(path)})
+    conn = sqlite3.connect(path)
+    assert conn.execute("SELECT active FROM users").fetchone()[0] == 1

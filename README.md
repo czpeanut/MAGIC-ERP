@@ -27,6 +27,8 @@ flask --app magic_erp create-user admin 管理員 admin
 4. 視窗會顯示「其他電腦連入：http://192.168.x.x:8000」，同一個 Wi-Fi／區網的電腦用瀏覽器開這個網址。
 5. Windows 第一次啟動若跳出防火牆詢問，請勾選「私人網路」並允許。
 
+要讓外部的人連進來，請看 [docs/對外連線.md](docs/對外連線.md)（Tailscale 或 Cloudflare Tunnel，**不要直接開通訊埠**）。
+
 注意：這台電腦要保持開機、視窗不要關；資料都在 `instance/magic_erp.sqlite3`，請定期複製備份。
 
 ## 從 Excel 移轉

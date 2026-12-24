@@ -20,7 +20,7 @@
           <div class="muted">{% for i in inputs[l.recipe_id] %}{{ i.name }} ×{{ i.qty_per_unit|fmt }}{{ i.unit }}{{ '、' if not loop.last }}{% endfor %}</div>{% endif %}</td>
       <td>{{ l.prep_title }}</td><td class="wrap">{{ l.remark }}</td>
       <td>{% if can('designer') %}<a href="?edit={{ l.id }}#form">編輯</a>
-        <form class="inline" method="post" action="{{ url_for('main.lesson_line_delete', lid=lesson.id, line_id=l.id) }}" onsubmit="return confirm('刪除此列？')"><button class="danger small">刪</button></form>{% endif %}</td>
+        <form class="inline" method="post" action="{{ url_for('main.lesson_line_delete', lid=lesson.id, line_id=l.id) }}" onsubmit="return confirm('刪除此列？')">{{ csrf_field() }}<button class="danger small">刪</button></form>{% endif %}</td>
     </tr>
     {% else %}<tr><td colspan="11" class="muted">尚無資料</td></tr>{% endfor %}
   </table>
@@ -28,7 +28,7 @@
 {% if can('designer') %}
 <div class="card" id="form">
   <h2>{{ '編輯總表列' if edit else '新增總表列' }}</h2>
-  <form method="post" action="{{ url_for('main.lesson_line_save', lid=lesson.id) }}">
+  <form method="post" action="{{ url_for('main.lesson_line_save', lid=lesson.id) }}">{{ csrf_field() }}
     {% if edit %}<input type="hidden" name="line_id" value="{{ edit.id }}">{% endif %}
     <div class="form-row">
       <label>實驗名稱<input name="experiment" value="{{ edit.experiment if edit }}" placeholder="示範-xxx / 禮物-常態"></label>

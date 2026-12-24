@@ -6,9 +6,11 @@ import openpyxl
 from flask import Blueprint, Response, abort, flash, g, redirect, render_template, request, send_file, url_for
 
 from . import importer, services as svc
-from .auth import can, create_user, login_required, roles_required
+from werkzeug.security import generate_password_hash
+
+from .auth import can, check_password_policy, create_user, login_required, roles_required
 from .db import get_db
-from .services import BusinessError
+from .services import ROLE_LABELS, BusinessError
 
 bp = Blueprint("main", __name__)
 
@@ -838,11 +840,40 @@ def users():
     conn = get_db()
     if request.method == "POST":
         username = request.form["username"].strip()
-        if not username or not request.form.get("password"):
-            raise BusinessError("帳號與密碼為必填")
+        if not username:
+            raise BusinessError("帳號為必填")
+        if err := check_password_policy(request.form.get("password")):
+            raise BusinessError(err)
+        if request.form.get("role") not in ROLE_LABELS:
+            raise BusinessError("角色不正確")
         if conn.execute("SELECT 1 FROM users WHERE username = ?", (username,)).fetchone():
             raise BusinessError("帳號已存在")
         create_user(conn, username, request.form.get("display_name") or username, request.form["role"],
                     request.form["password"])
         return done(f"已建立帳號 {username}", "main.users")
-    return render_template("users.html", rows=conn.execute("SELECT * FROM users ORDER BY role, username").fetchall())
+    return render_template("users.html", rows=conn.execute("SELECT * FROM users ORDER BY active DESC, role, username").fetchall())
+
+
+@bp.route("/users/<int:uid>", methods=["POST"])
+@roles_required()
+def user_update(uid):
+    conn = get_db()
+    user = one("SELECT * FROM users WHERE id = ?", uid)
+    action = request.form.get("action")
+    if action == "reset":
+        if err := check_password_policy(request.form.get("password")):
+            raise BusinessError(err)
+        conn.execute("UPDATE users SET password_hash = ? WHERE id = ?",
+                     (generate_password_hash(request.form["password"]), uid))
+        conn.execute("DELETE FROM login_failures WHERE username = ?", (user["username"],))
+        return done(f"已重設 {user['username']} 的密碼", "main.users")
+    if action == "save":
+        role, active = request.form.get("role"), 1 if request.form.get("active") == "1" else 0
+        if role not in ROLE_LABELS:
+            raise BusinessError("角色不正確")
+        if uid == g.user["id"] and (role != "admin" or not active):
+            raise BusinessError("不能停用自己或移除自己的管理員權限")
+        conn.execute("UPDATE users SET display_name = ?, role = ?, active = ? WHERE id = ?",
+                     (request.form.get("display_name") or user["username"], role, active, uid))
+        return done(f"已更新 {user['username']}", "main.users")
+    abort(400)

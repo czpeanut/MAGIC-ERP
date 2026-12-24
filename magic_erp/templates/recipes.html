@@ -5,7 +5,7 @@
 <p class="hint">一個加工品 + 加工標題 = 一個配方，可包含多種原料（取代總表中同一品項重複多列）。各站-堂共用同一份配方。</p>
 {% if can('designer') %}
 <div class="card">
-  <form method="post" action="{{ url_for('main.recipe_create') }}" class="form-row">
+  <form method="post" action="{{ url_for('main.recipe_create') }}" class="form-row">{{ csrf_field() }}
     <label>產物（加工品）<select name="product_id">{% for m in materials %}<option value="{{ m.id }}">{{ m.name }}（{{ m.unit }}）</option>{% endfor %}</select></label>
     <label>加工標題<input name="title" required></label>
     <label>加工方法<input name="method" size="40"></label>

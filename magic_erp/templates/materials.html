@@ -12,7 +12,7 @@
 {% endif %}
 {% if can('designer', 'warehouse') %}
 <details class="card"><summary>新增材料</summary>
-  <form method="post" class="form-row" style="margin-top:8px">
+  <form method="post" class="form-row" style="margin-top:8px">{{ csrf_field() }}
     <label>品名<input name="name" required></label><label>單位<input name="unit" value="個" size="4" required></label>
     <label>規格<input name="spec"></label><label>儲位<input name="location" size="6"></label>
     <label>安全存量<input type="number" step="any" name="safety_stock" value="0"></label>

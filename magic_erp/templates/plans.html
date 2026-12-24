@@ -4,7 +4,7 @@
 <h1>備料計畫（教室備料資訊）</h1>
 {% if can('office') %}
 <details class="card" {{ 'open' if not rows }}><summary>新增備料計畫</summary>
-  <form method="post" style="margin-top:8px">{% set plan = none %}{% include '_plan_form.html' %}<p><button>建立</button></p></form>
+  <form method="post" style="margin-top:8px">{{ csrf_field() }}{% set plan = none %}{% include '_plan_form.html' %}<p><button>建立</button></p></form>
 </details>
 {% endif %}
 <div class="card">

@@ -6,7 +6,7 @@
 {% if can('warehouse') and suggestions %}
 <div class="card">
   <h2>依採購需求建議的加工量</h2>
-  <form method="post">
+  <form method="post">{{ csrf_field() }}
     <table>
       <tr><th>加工品</th><th>加工標題</th><th>站-堂</th><th class="n">建議量</th><th class="n">本次加工</th></tr>
       {% for r in suggestions %}
@@ -30,9 +30,9 @@
       <td>{% for i in inputs[r.recipe_id] %}{{ i.name }} {{ (r.qty * i.qty_per_unit)|round(3)|fmt }}{{ i.unit }}{{ '、' if not loop.last }}{% endfor %}</td>
       <td>{{ r.due_date }}</td><td><span class="tag {{ r.status }}">{{ PROCESS_STATUS[r.status] }}</span></td><td class="n">{{ r.good_qty|fmt }}</td>
       <td>{% if can('warehouse') %}
-        {% if r.status == 'todo' %}<form class="inline" method="post" action="{{ url_for('main.process_action', oid=r.id, action='start') }}"><button class="small">開始加工</button></form>
-        {% elif r.status == 'doing' %}<form class="inline" method="post" action="{{ url_for('main.process_action', oid=r.id, action='finish') }}"><input type="number" step="any" name="good_qty" value="{{ r.qty|fmt }}"> <button class="small">回報完成</button></form>
-        {% elif r.status == 'review' %}<form class="inline" method="post" action="{{ url_for('main.process_action', oid=r.id, action='confirm') }}"><button class="small">確認入庫</button></form>
+        {% if r.status == 'todo' %}<form class="inline" method="post" action="{{ url_for('main.process_action', oid=r.id, action='start') }}">{{ csrf_field() }}<button class="small">開始加工</button></form>
+        {% elif r.status == 'doing' %}<form class="inline" method="post" action="{{ url_for('main.process_action', oid=r.id, action='finish') }}">{{ csrf_field() }}<input type="number" step="any" name="good_qty" value="{{ r.qty|fmt }}"> <button class="small">回報完成</button></form>
+        {% elif r.status == 'review' %}<form class="inline" method="post" action="{{ url_for('main.process_action', oid=r.id, action='confirm') }}">{{ csrf_field() }}<button class="small">確認入庫</button></form>
         {% else %}<span class="muted">{{ r.confirmer or '' }}</span>{% endif %}{% endif %}</td></tr>
     {% else %}<tr><td colspan="9" class="muted">無加工單</td></tr>{% endfor %}
   </table>

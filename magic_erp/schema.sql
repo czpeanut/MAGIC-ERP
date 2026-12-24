@@ -17,8 +17,17 @@ CREATE TABLE IF NOT EXISTS users (
     username      TEXT NOT NULL UNIQUE,
     display_name  TEXT NOT NULL,
     role          TEXT NOT NULL CHECK (role IN ('admin','designer','warehouse','site','office')),
-    password_hash TEXT NOT NULL
+    password_hash TEXT NOT NULL,
+    active        INTEGER NOT NULL DEFAULT 1
 );
+
+CREATE TABLE IF NOT EXISTS login_failures (
+    id       INTEGER PRIMARY KEY,
+    username TEXT NOT NULL,
+    ip       TEXT,
+    at       TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_login_failures ON login_failures (username, at);
 
 -- 材料主檔：同一個品名只有一筆，各站-堂共用（含加工原料）
 CREATE TABLE IF NOT EXISTS materials (

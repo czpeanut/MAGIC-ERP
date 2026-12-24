@@ -11,7 +11,7 @@
       <td class="n">{{ e.good|fmt }}</td><td class="n">{{ e.damaged|fmt }}</td><td class="n">{{ e.missing|fmt }}</td><td>{{ e.line_note }}</td>
       <td class="n {{ 'bad' if e.shortfall and not e.replenished }}">{{ e.shortfall|fmt }}</td><td class="n">{{ on_hand[e.material_id]|fmt }}</td>
       <td>{% if e.replenished %}<span class="tag ok">已撥補</span>
-          {% elif e.shortfall and can('warehouse') %}<form class="inline" method="post" action="{{ url_for('main.equipment_replenish', line_id=e.line_id) }}"><button class="small">從倉庫撥補</button></form>
+          {% elif e.shortfall and can('warehouse') %}<form class="inline" method="post" action="{{ url_for('main.equipment_replenish', line_id=e.line_id) }}">{{ csrf_field() }}<button class="small">從倉庫撥補</button></form>
           {% elif e.shortfall %}<span class="tag bad">待更新</span>{% endif %}</td></tr>
     {% else %}<tr><td colspan="10" class="muted">尚未設定標準器材</td></tr>{% endfor %}
   </table>
@@ -20,7 +20,7 @@
 {% if can('site') and status %}
 <div class="card">
   <h2>現場盤點（教室人員）</h2>
-  <form method="post" action="{{ url_for('main.classroom_check', rid=room.id) }}">
+  <form method="post" action="{{ url_for('main.classroom_check', rid=room.id) }}">{{ csrf_field() }}
     <div class="form-row"><label>盤點日期<input type="date" name="date" value="{{ today }}"></label><label>備註<input name="note" size="40"></label></div>
     <table>
       <tr><th>器材</th><th class="n">標準</th><th class="n">良品</th><th class="n">損壞</th><th class="n">遺失</th><th>說明</th></tr>
@@ -40,7 +40,7 @@
 {% if can('site', 'warehouse', 'office') %}
 <div class="card">
   <h2>設定標準配置</h2>
-  <form method="post" action="{{ url_for('main.classroom_standard', rid=room.id) }}" class="form-row">
+  <form method="post" action="{{ url_for('main.classroom_standard', rid=room.id) }}" class="form-row">{{ csrf_field() }}
     <label>器材<select name="material_id">{% for m in candidates %}<option value="{{ m.id }}">{{ m.name }}（{{ m.unit }}）</option>{% endfor %}</select></label>
     <label>標準數量（0＝移除）<input type="number" step="any" name="standard_qty" required></label>
     <button class="secondary">儲存</button>
