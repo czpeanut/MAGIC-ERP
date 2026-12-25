@@ -31,9 +31,19 @@ flask --app magic_erp create-user admin 管理員 admin
 
 注意：這台電腦要保持開機、視窗不要關；資料都在 `instance/magic_erp.sqlite3`，請定期複製備份。
 
+## 桌面版執行檔（Windows，免安裝、免開瀏覽器）
+
+雙擊 `MAGIC-ERP.exe` 即開啟程式視窗並自動以管理員登入，不需要安裝 Python。
+
+- 取得：GitHub 專案的 **Actions → 打包 Windows 執行檔 →** 最新一次執行 **→ Artifacts → MAGIC-ERP-windows**（每次推送會自動重新打包）。
+- 資料：放在執行檔旁的 `data/` 資料夾。要沿用既有資料，把 `instance/magic_erp.sqlite3` 複製到 `data/`。全新資料庫會自動建立管理員，密碼寫在 `data/管理員密碼.txt`。
+- 讓同網路其他電腦連入：建立捷徑，在目標後面加上 ` --lan`，其他電腦用瀏覽器開視窗標題列顯示的網址（port 8000）。
+- 第一次開啟若出現「Windows 已保護您的電腦」，按「其他資訊 → 仍要執行」（執行檔沒有付費的程式碼簽章）。
+- 自行打包：`pip install -r requirements.txt pywebview pyinstaller` 後執行 `pyinstaller magic-erp.spec`。
+
 ## 從 Excel 移轉
 
-1. 以 designer 或 office 帳號登入 →「匯入」。
+1. 以管理員或課程人員（designer）帳號登入 →「匯入」。
 2. 一次選取所有站-堂的「材料總表_x-x.xlsm」，先勾「只檢查不寫入」看報告（單位不一致、疑似同物異名、無法計算的列）。
 3. 取消勾選後正式匯入。可選擇：
    - 依「教室備料資訊」一併建立備料計畫；

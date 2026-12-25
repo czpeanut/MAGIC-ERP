@@ -16,7 +16,8 @@ def _instance_secret(instance_path):
 
 
 def create_app(test_config=None):
-    app = Flask(__name__, instance_relative_config=True)
+    # MAGIC_ERP_INSTANCE：資料夾位置（桌面版執行檔放在 .exe 旁的 data/）
+    app = Flask(__name__, instance_relative_config=True, instance_path=os.environ.get("MAGIC_ERP_INSTANCE") or None)
     app.config.from_mapping(
         DATABASE=os.environ.get("MAGIC_ERP_DB", str(Path(app.instance_path) / "magic_erp.sqlite3")),
     )

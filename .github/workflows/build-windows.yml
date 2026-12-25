@@ -1,0 +1,42 @@
+# 在 GitHub 的 Windows 電腦上打包桌面版執行檔（MAGIC-ERP.exe）
+# 完成後到 Actions → 該次執行 → Artifacts 下載。
+name: 打包 Windows 執行檔
+
+on:
+  push:
+    branches: [main, master, "claude/**"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 安裝套件
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pywebview pyinstaller pytest
+
+      - name: 測試
+        run: python -m pytest -q
+
+      - name: 打包
+        run: pyinstaller --noconfirm magic-erp.spec
+
+      - name: 自我檢查執行檔
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath dist\MAGIC-ERP.exe -ArgumentList "--check" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content dist\data\desktop_error.log -ErrorAction SilentlyContinue; exit 1 }
+          Remove-Item -Recurse -Force dist\data
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MAGIC-ERP-windows
+          path: dist/MAGIC-ERP.exe
+          retention-days: 30

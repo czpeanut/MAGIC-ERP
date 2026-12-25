@@ -1,7 +1,8 @@
 import functools
+import hmac
 
 import click
-from flask import Blueprint, abort, flash, g, redirect, render_template, request, session, url_for
+from flask import Blueprint, abort, current_app, flash, g, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from .db import get_db
@@ -78,6 +79,21 @@ def login():
         conn.commit()
         flash("帳號或密碼錯誤", "error")
     return render_template("login.html")
+
+
+@bp.route("/desktop-login/<token>")
+def desktop_login(token):
+    """桌面版：視窗開啟時以啟動當下產生的一次性密鑰，自動以管理員登入（只有該視窗知道這個網址）。"""
+    expected = current_app.config.get("DESKTOP_TOKEN")
+    if not expected or not hmac.compare_digest(token, expected):
+        abort(404)
+    user = get_db().execute("SELECT * FROM users WHERE role = 'admin' AND active = 1 ORDER BY id").fetchone()
+    if user is None:
+        return redirect(url_for("auth.login"))
+    session.clear()
+    session.permanent = True
+    session["user_id"] = user["id"]
+    return redirect(url_for("main.dashboard"))
 
 
 @bp.route("/logout", methods=["GET", "POST"])

@@ -776,3 +776,13 @@ def test_web_process_bulk(app):
     assert client.post(f"/plans/{pid}/shipments").status_code == 302
     with app.app_context():
         assert get_db().execute("SELECT COUNT(*) FROM shipments").fetchone()[0] == 0     # 結案後不能產生出貨單
+
+
+def test_desktop_login(app):
+    client = app.test_client()
+    assert client.get("/desktop-login/anything").status_code == 404          # 一般伺服器模式沒有這個入口
+    app.config["DESKTOP_TOKEN"] = "secret-token"
+    assert client.get("/desktop-login/wrong").status_code == 404
+    resp = client.get("/desktop-login/secret-token")
+    assert resp.status_code == 302
+    assert "帳號" in client.get("/").get_data(as_text=True)                   # 以管理員登入（選單有帳號管理）
