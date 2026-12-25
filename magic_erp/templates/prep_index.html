@@ -1,0 +1,26 @@
+{% extends 'base.html' %}
+{% block title %}教室備料表{% endblock %}
+{% block content %}
+<h1>教室備料表</h1>
+<p class="hint">上課前依每班人數準備的材料清單（含課前備料、課後處理）。點「開啟」後可列印。</p>
+<div class="card">
+  <h2>進行中的備料計畫</h2>
+  <table>
+    <tr><th>備料計畫</th><th>站-堂</th><th>上課日期</th><th class="n">每班人數</th><th>季度</th><th></th></tr>
+    {% for r in rows %}
+    <tr><td>{{ r.plan.name }}</td><td>{{ r.lesson.code }} {{ r.lesson.title }}</td><td>{{ r.lesson.class_date or '' }}</td>
+      <td class="n">{{ r.plan.capacity|fmt }}</td><td>{{ r.plan.season }}</td>
+      <td><a class="btn small secondary" href="{{ url_for('main.lesson_prep', lid=r.lesson.id, students=r.plan.capacity|fmt, season=r.plan.season) }}">開啟</a></td></tr>
+    {% else %}<tr><td colspan="6" class="muted">目前沒有進行中的備料計畫</td></tr>{% endfor %}
+  </table>
+</div>
+<div class="card">
+  <h2>自行查詢</h2>
+  <form class="form-row" onsubmit="this.action = this.dataset.base.replace('0', this.lid.value)" data-base="{{ url_for('main.lesson_prep', lid=0) }}">
+    <label>站-堂<select name="lid">{% for l in lessons %}<option value="{{ l.id }}">{{ l.code }} {{ l.title }}</option>{% endfor %}</select></label>
+    <label>每班人數<input type="number" name="students" required value="24"></label>
+    <label>季度<select name="season"><option value="">（不篩選禮物）</option>{% for s in SEASONS %}<option>{{ s }}</option>{% endfor %}</select></label>
+    <button>開啟</button>
+  </form>
+</div>
+{% endblock %}

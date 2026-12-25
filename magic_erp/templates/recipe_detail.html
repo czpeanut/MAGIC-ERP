@@ -2,7 +2,7 @@
 {% block title %}配方 {{ rc.title }}{% endblock %}
 {% block content %}
 <h1>{{ rc.name }}：{{ rc.title }}</h1>
-{% if rc.self_input %}<p class="hint">此配方的原料包含產物本身（例如檢查／分裝材料包）：產物照常採購入庫，加工只耗用下列其他原料，完成後不另增加產物庫存。</p>{% endif %}
+{% if rc.self_input %}<p class="hint">此配方的原料包含產物本身（例如檢查／分裝材料包）：產物照常採購，加工只耗用下列其他原料。</p>{% endif %}
 <div class="card">
   <h2>原料（每 1 {{ rc.unit }}產物）</h2>
   <table>

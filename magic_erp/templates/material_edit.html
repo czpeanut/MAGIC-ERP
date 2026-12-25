@@ -1,9 +1,9 @@
 {% extends 'base.html' %}
 {% block title %}{{ m.name }}{% endblock %}
 {% block content %}
-<h1>{{ m.code }} {{ m.name }}　<span class="muted">庫存 {{ on_hand|fmt }} {{ m.unit }}</span></h1>
+<h1>{{ m.code }} {{ m.name }}　<span class="muted">餘料 {{ on_hand|fmt }} {{ m.unit }}</span></h1>
 {% if similar %}<p class="flash error">疑似同物異名：{% for s in similar %}<a href="{{ url_for('main.material_edit', mid=s.id) }}">{{ s.name }}</a> {% endfor %}</p>{% endif %}
-{% if can('designer', 'warehouse') %}
+{% if can('designer') %}
 <div class="card">
   <form method="post">{{ csrf_field() }}
     <div class="form-row">
@@ -22,7 +22,7 @@
     </div>
   </form>
   <hr>
-  <form method="post" action="{{ url_for('main.material_merge', mid=m.id) }}" class="form-row" onsubmit="return confirm('合併後此材料會被刪除，所有總表、配方、庫存都改用目標材料，確定？')">{{ csrf_field() }}
+  <form method="post" action="{{ url_for('main.material_merge', mid=m.id) }}" class="form-row" onsubmit="return confirm('合併後此材料會被刪除，所有總表、配方、餘料都改用目標材料，確定？')">{{ csrf_field() }}
     <label>合併到（同物異名）<select name="target_id" class="search">{% for o in others %}<option value="{{ o.id }}" {{ 'selected' if similar and similar[0].id == o.id }}>{{ o.name }}（{{ o.unit }}）</option>{% endfor %}</select></label>
     <button class="danger">合併</button>
   </form>
@@ -34,18 +34,18 @@
   <div class="grid">
     <div>
       <table><tr><th>別名</th><th></th></tr>
-      {% for a in aliases %}<tr><td>{{ a.alias }}</td><td>{% if can('designer', 'office', 'warehouse') %}<form class="inline" method="post" action="{{ url_for('main.material_alias_delete', mid=m.id, aid=a.id) }}">{{ csrf_field() }}<button class="danger small">刪</button></form>{% endif %}</td></tr>
+      {% for a in aliases %}<tr><td>{{ a.alias }}</td><td>{% if can('designer') %}<form class="inline" method="post" action="{{ url_for('main.material_alias_delete', mid=m.id, aid=a.id) }}">{{ csrf_field() }}<button class="danger small">刪</button></form>{% endif %}</td></tr>
       {% else %}<tr><td colspan="2" class="muted">無</td></tr>{% endfor %}</table>
-      {% if can('designer', 'office', 'warehouse') %}
+      {% if can('designer') %}
       <form method="post" action="{{ url_for('main.material_alias') }}" class="form-row" style="margin-top:6px">{{ csrf_field() }}
         <input type="hidden" name="target_id" value="{{ m.id }}"><label>新增別名<input name="name" required></label><button class="secondary small">加入</button>
       </form>{% endif %}
     </div>
     <div>
       <table><tr><th>單位</th><th class="n">換算</th><th></th></tr>
-      {% for u in units %}<tr><td>1 {{ u.unit }}</td><td class="n">= {{ u.factor|fmt }} {{ m.unit }}</td><td>{% if can('designer', 'office', 'warehouse') %}<form class="inline" method="post" action="{{ url_for('main.material_unit_delete', mid=m.id, uid=u.id) }}">{{ csrf_field() }}<button class="danger small">刪</button></form>{% endif %}</td></tr>
+      {% for u in units %}<tr><td>1 {{ u.unit }}</td><td class="n">= {{ u.factor|fmt }} {{ m.unit }}</td><td>{% if can('designer') %}<form class="inline" method="post" action="{{ url_for('main.material_unit_delete', mid=m.id, uid=u.id) }}">{{ csrf_field() }}<button class="danger small">刪</button></form>{% endif %}</td></tr>
       {% else %}<tr><td colspan="3" class="muted">無</td></tr>{% endfor %}</table>
-      {% if can('designer', 'office', 'warehouse') %}
+      {% if can('designer') %}
       <form method="post" action="{{ url_for('main.material_unit', mid=m.id) }}" class="form-row" style="margin-top:6px">{{ csrf_field() }}
         <label>1<input name="unit" size="4" required placeholder="捲"></label><label>=<input type="number" step="any" name="factor" size="6" required></label><span>{{ m.unit }}</span>
         <button class="secondary small">加入</button>

@@ -29,6 +29,8 @@ CATEGORIES = {
 }
 # 依「單班容納人數 × 教室總數」計算、多備數量為固定個數的分類
 FIXED_CATEGORIES = ("教室_設備暨物品", "教室_共用器材", "教室_補充耗材", "課程_非耗材")
+# 教室端器材：由教室人員在「教室備料確認」勾選，缺少的才採購與出貨
+ROOM_CATEGORIES = ("教室_設備暨物品", "教室_共用器材")
 # 依「上課人數 + 講師數」計算、多備數量為百分比 / 班份的分類
 CONSUMABLE_CATEGORIES = ("課程_耗材", "生鮮")
 CATEGORY_TAG = {
@@ -53,16 +55,17 @@ MOVE_LABELS = {
     "return": "退回入庫",
     "equip_out": "撥補教室",
     "scrap": "報廢",
+    "plan_use": "備料取用",
 }
 PLAN_STATUS = {"draft": "規劃中", "active": "執行中", "closed": "已結案"}
-SHIPMENT_STATUS = {"draft": "待出貨", "shipped": "已出貨（待三點確認）", "received": "三點已確認"}
-PROCESS_STATUS = {"todo": "待加工", "doing": "加工中", "review": "待確認", "done": "已入庫"}
+SHIPMENT_STATUS = {"draft": "待出貨", "shipped": "已出貨（待教室簽收）", "received": "教室已簽收"}
+# doing / review 為舊版流程留下的狀態，一律視為待加工
+PROCESS_STATUS = {"todo": "待加工", "doing": "待加工", "review": "待加工", "done": "已完成"}
 ROLE_LABELS = {
-    "admin": "系統管理員",
-    "designer": "課程設計",
-    "warehouse": "倉儲（一點／二點）",
-    "site": "教室現場（三點）",
-    "office": "行政／採購",
+    "admin": "管理員",
+    "designer": "課程人員",
+    "office": "行政",
+    "site": "教室人員",
 }
 
 EPS = 1e-9
@@ -519,68 +522,145 @@ def _ranks(conn):
     return rank
 
 
-def purchase_report(conn, plan_ids=None):
-    """彙整所有執行中計畫「尚未出貨」的站-堂需求，扣除庫存後產出加工與採購建議。
+def plan_deductions(conn, plan_id):
+    return defaultdict(float, {r[0]: r[1] for r in conn.execute(
+        "SELECT material_id, qty FROM plan_deductions WHERE plan_id = ?", (plan_id,))})
 
-    可用量 = 現有庫存 + 加工中預計產出 − 待加工單保留的原料
-    建議量 = 需求 + 加工衍生需求 + 安全存量 − 可用量
-    加工品不足 → 建議加工，依配方把原料需求加到原料上（原料同樣扣庫存）。
+
+def set_plan_deductions(conn, plan_id, values, user_id=None):
+    """values = {material_id: 扣除數量}。與上次的差額記入餘料帳（備料取用 / 退回）。"""
+    old = plan_deductions(conn, plan_id)
+    plan = conn.execute("SELECT name FROM plans WHERE id = ?", (plan_id,)).fetchone()
+    for mid, qty in values.items():
+        if qty < 0:
+            raise BusinessError("扣除餘料不可為負數")
+        delta = qty - old[mid]
+        if abs(delta) < EPS:
+            continue
+        conn.execute(
+            """INSERT INTO plan_deductions (plan_id, material_id, qty) VALUES (?, ?, ?)
+               ON CONFLICT (plan_id, material_id) DO UPDATE SET qty = excluded.qty""", (plan_id, mid, qty))
+        record_move(conn, mid, -delta, "plan_use", "plan", plan_id, f"{plan['name']} 取用餘料", user_id)
+
+
+def room_needs(conn, plan):
+    """計畫內教室端器材的需要量：留在教室跨堂沿用時取各堂最大量，否則加總。"""
+    needs = {}
+    for lesson in plan_lessons(conn, plan["id"]):
+        rows, _ = lesson_demand(conn, plan, lesson["id"])
+        for r in rows:
+            if r["category"] not in ROOM_CATEGORIES:
+                continue
+            key = (r["material_id"], r["category"])
+            n = needs.setdefault(key, {"material_id": r["material_id"], "name": r["name"], "unit": r["unit"],
+                                       "category": r["category"], "qty": 0, "lessons": []})
+            n["qty"] = max(n["qty"], r["qty"]) if plan["reuse_fixed"] else n["qty"] + r["qty"]
+            n["lessons"].append(lesson["code"])
+    return sorted(needs.values(), key=lambda n: (n["category"], n["name"]))
+
+
+def room_check(conn, plan):
+    """教室備料確認的狀態：每項需要量、教室回報、是否需要重新確認。"""
+    head = conn.execute("SELECT rc.*, u.display_name FROM room_checks rc LEFT JOIN users u ON u.id = rc.confirmed_by"
+                        " WHERE rc.plan_id = ?", (plan["id"],)).fetchone()
+    saved = {(r["material_id"], r["category"]): r for r in conn.execute(
+        "SELECT * FROM room_check_lines WHERE plan_id = ?", (plan["id"],))}
+    items = []
+    for n in room_needs(conn, plan):
+        line = saved.get((n["material_id"], n["category"]))
+        items.append({**n, "line": line, "changed": bool(line) and abs(line["need_qty"] - n["qty"]) > EPS})
+    pending = [i for i in items if i["line"] is None or i["changed"]]
+    return {"head": head, "items": items, "pending": pending,
+            "confirmed": bool(head and head["confirmed_at"]) and not pending}
+
+
+def save_room_check(conn, plan, ready_keys, shorts, notes, user_id=None):
+    """ready_keys：勾選已備妥的 (material_id, category)；shorts／notes：{key: 值}。未勾選且未填缺少量時視為全缺。"""
+    for n in room_needs(conn, plan):
+        key = (n["material_id"], n["category"])
+        ready = key in ready_keys
+        short = 0 if ready else (shorts.get(key) if shorts.get(key) is not None else n["qty"])
+        if short < 0:
+            raise BusinessError("缺少數量不可為負數")
+        conn.execute(
+            """INSERT INTO room_check_lines (plan_id, material_id, category, need_qty, ready, short_qty, note)
+               VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (plan_id, material_id, category)
+               DO UPDATE SET need_qty = excluded.need_qty, ready = excluded.ready, short_qty = excluded.short_qty,
+                             note = excluded.note""",
+            (plan["id"], key[0], key[1], n["qty"], int(ready), min(short, n["qty"]), notes.get(key, "")))
+    conn.execute(
+        """INSERT INTO room_checks (plan_id, confirmed_by, confirmed_at) VALUES (?, ?, datetime('now','localtime'))
+           ON CONFLICT (plan_id) DO UPDATE SET confirmed_by = excluded.confirmed_by, confirmed_at = excluded.confirmed_at""",
+        (plan["id"], user_id))
+
+
+def plan_requirements(conn, plan_id):
+    """單一備料計畫的採購與加工需求。
+
+    每筆採購都屬於某個備料計畫，預設不扣餘料（餘料數量常不準）；
+    「扣除餘料」由行政在採購需求頁自行填寫。
+
+    需要量 = 各站-堂出貨量（教室端器材改用教室回報的缺少量）
+    加工品：淨需要（需要 − 扣除）依配方展開成原料需要，原料列入採購並註明「加工用」。
+    採購數量 = 需要 − 扣除餘料 − 本計畫已下單
     """
-    if plan_ids is None:
-        plan_ids = [r[0] for r in conn.execute("SELECT id FROM plans WHERE status != 'closed'")]
-    demand = defaultdict(float)
+    plan = conn.execute("SELECT * FROM plans WHERE id = ?", (plan_id,)).fetchone()
+    if plan is None:
+        raise BusinessError("備料計畫不存在")
+    need = defaultdict(float)        # 直接出貨需要
     recipe_share = defaultdict(lambda: defaultdict(float))
     sources = defaultdict(set)
     categories = defaultdict(set)
     errors = []
-    for pid in plan_ids:
-        plan = conn.execute("SELECT * FROM plans WHERE id = ?", (pid,)).fetchone()
-        fixed_peak = defaultdict(float)  # 跨堂沿用：取各堂最大量
-        for lesson in plan_lessons(conn, pid):
-            done = lesson["shipment_status"] in ("shipped", "received")
-            rows, errs = lesson_demand(conn, plan, lesson["id"])
-            if not done:
-                errors += [f"{plan['name']} / {lesson['code']}：{e}" for e in errs]
-            for r in rows:
-                key = (r["material_id"], r["category"])
-                if plan["reuse_fixed"] and r["category"] in FIXED_CATEGORIES:
-                    fixed_peak[key] = max(fixed_peak[key], r["qty"])
-                elif not done:
-                    demand[r["material_id"]] += r["qty"]
-                else:
-                    continue
-                sources[r["material_id"]].add(lesson["code"])
-                categories[r["material_id"]].add(r["category"])
-                for rid, q in r["recipes"].items():
-                    recipe_share[r["material_id"]][rid] += q
-        shipped = shipped_fixed(conn, pid)
-        for (mid, _cat), peak in fixed_peak.items():
-            demand[mid] += max(0, peak - shipped[(mid, _cat)])
+    fixed_peak = defaultdict(float)
+    for lesson in plan_lessons(conn, plan_id):
+        rows, errs = lesson_demand(conn, plan, lesson["id"])
+        errors += [f"{lesson['code']}：{e}" for e in errs]
+        for r in rows:
+            if r["category"] in ROOM_CATEGORIES:
+                continue
+            key = (r["material_id"], r["category"])
+            if plan["reuse_fixed"] and r["category"] in FIXED_CATEGORIES:
+                fixed_peak[key] = max(fixed_peak[key], r["qty"])
+            else:
+                need[r["material_id"]] += r["qty"]
+            sources[r["material_id"]].add(lesson["code"])
+            categories[r["material_id"]].add(r["category"])
+            for rid, q in r["recipes"].items():
+                recipe_share[r["material_id"]][rid] += q
+    for (mid, _cat), peak in fixed_peak.items():
+        need[mid] += peak
+    room = room_check(conn, plan)
+    for item in room["items"]:
+        line = item["line"]
+        if line is not None and line["short_qty"] > 0:
+            need[item["material_id"]] += line["short_qty"]
+            sources[item["material_id"]].add("教室回報缺少")
+            categories[item["material_id"]].add(item["category"])
+    if room["pending"]:
+        errors.append(f"教室端器材有 {len(room['pending'])} 項尚未由教室確認，確認前不列入採購")
 
+    deductions = plan_deductions(conn, plan_id)
     on_hand = stock_on_hand(conn)
-    incoming = defaultdict(float)
-    reserved = defaultdict(float)
-    for po in conn.execute(
-        "SELECT po.*, rc.product_id, rc.self_input FROM process_orders po JOIN recipes rc ON rc.id = po.recipe_id"
-        " WHERE po.status != 'done'"
-    ):
-        if not po["self_input"]:
-            incoming[po["product_id"]] += po["good_qty"] if po["status"] == "review" else po["qty"]
-        if po["status"] == "todo":
-            for ri in recipe_inputs(conn, po["recipe_id"]):
-                reserved[ri["raw_id"]] += ceil(po["qty"] * ri["qty_per_unit"])
+    ordered = defaultdict(float, {r[0]: r[1] for r in conn.execute(
+        """SELECT pol.material_id, SUM(pol.qty) FROM purchase_order_lines pol JOIN purchase_orders po ON po.id = pol.po_id
+           WHERE po.plan_id = ? AND po.status != 'cancelled' GROUP BY pol.material_id""", (plan_id,))})
+    received = defaultdict(float, {r[0]: r[1] for r in conn.execute(
+        """SELECT pol.material_id, SUM(pol.received_qty) FROM purchase_order_lines pol
+           JOIN purchase_orders po ON po.id = pol.po_id WHERE po.plan_id = ? AND po.status != 'cancelled'
+           GROUP BY pol.material_id""", (plan_id,))})
+    processed = defaultdict(float)
+    finished = defaultdict(float)
+    for r in conn.execute("SELECT recipe_id, status, qty FROM process_orders WHERE plan_id = ?", (plan_id,)):
+        processed[r["recipe_id"]] += r["qty"]
+        if r["status"] == "done":
+            finished[r["recipe_id"]] += r["qty"]
 
-    on_order = open_purchase_qty(conn)
     materials = {m["id"]: m for m in conn.execute("SELECT * FROM materials")}
     recipes_by_product = defaultdict(list)
     for rc in conn.execute("SELECT * FROM recipes ORDER BY id"):
         recipes_by_product[rc["product_id"]].append(rc)
-    rank = _ranks(conn)
-    derived = defaultdict(float)
-    derived_from = defaultdict(set)
-
-    candidates = set(demand) | {mid for mid, m in materials.items() if m["active"] and m["safety_stock"] > 0}
-    # 原料可能只因加工衍生而出現，先把所有可能的原料加入
+    candidates = set(need)
     frontier = list(candidates)
     while frontier:
         mid = frontier.pop()
@@ -589,91 +669,76 @@ def purchase_report(conn, plan_ids=None):
                 if ri["raw_id"] not in candidates:
                     candidates.add(ri["raw_id"])
                     frontier.append(ri["raw_id"])
-
-    rows = []
+    rank = _ranks(conn)
+    derived = defaultdict(float)
+    derived_from = defaultdict(list)
+    purchase, process = [], []
     for mid in sorted(candidates, key=lambda x: (-rank(x), materials[x]["name"])):
         m = materials[mid]
-        total = demand[mid] + derived[mid]
-        available = on_hand[mid] + incoming[mid] + on_order[mid] - reserved[mid]
-        shortage = ceil(max(0.0, total + m["safety_stock"] - available))
-        action, recipe = "", None
-        if shortage > 0:
-            options = recipes_by_product.get(mid, [])
-            if options:
-                share = recipe_share.get(mid, {})
-                recipe = max(options, key=lambda rc: share.get(rc["id"], 0))
-                # 原料含產物本身：產物要採購，同時要安排加工（檢查／分裝）
-                action = "purchase_process" if recipe["self_input"] else "process"
-                for ri in recipe_inputs(conn, recipe["id"]):
-                    derived[ri["raw_id"]] += ceil(shortage * ri["qty_per_unit"])
-                    derived_from[ri["raw_id"]].add(m["name"])
-            else:
-                action = "purchase"
-        if total or shortage:
-            rows.append({
-                "material": m, "demand": demand[mid], "derived": derived[mid],
-                "derived_from": sorted(derived_from[mid]), "on_hand": on_hand[mid],
-                "incoming": incoming[mid], "on_order": on_order[mid], "reserved": reserved[mid], "available": available,
-                "safety": m["safety_stock"], "shortage": shortage, "action": action, "recipe": recipe,
-                "lessons": sorted(sources[mid]), "categories": sorted(categories[mid]),
-            })
-    rows.sort(key=lambda r: (r["action"] == "", r["action"], r["material"]["name"]))
-    return rows, errors
+        total = need[mid] + derived[mid]
+        if total <= EPS:
+            continue
+        net = max(0.0, total - deductions[mid])
+        base = {"material": m, "need": total, "direct": need[mid], "derived": derived[mid],
+                "derived_from": derived_from[mid], "on_hand": on_hand[mid], "deduct": deductions[mid], "net": net,
+                "lessons": sorted(sources[mid]), "categories": sorted(categories[mid])}
+        options = recipes_by_product.get(mid, [])
+        if options:
+            share = recipe_share.get(mid, {})
+            recipe = max(options, key=lambda rc: share.get(rc["id"], 0))
+            qty = ceil(net)
+            process.append({**base, "recipe": recipe, "qty": qty, "created": processed[recipe["id"]],
+                            "finished": finished[recipe["id"]], "to_create": max(0, qty - processed[recipe["id"]])})
+            for ri in recipe_inputs(conn, recipe["id"]):
+                if ri["raw_id"] == mid:
+                    continue  # 原料含產物本身（檢查／分裝）：產物照常採購
+                q = ceil(qty * ri["qty_per_unit"])
+                derived[ri["raw_id"]] += q
+                derived_from[ri["raw_id"]].append({"name": m["name"], "qty": q})
+            if not recipe["self_input"]:
+                continue
+        buy = ceil(net)
+        purchase.append({**base, "qty": buy, "ordered": ordered[mid], "received": received[mid],
+                         "to_buy": max(0, buy - ordered[mid])})
+    purchase.sort(key=lambda r: (r["material"]["supplier"] or "\uffff", r["material"]["name"]))
+    return {"plan": plan, "purchase": purchase, "process": process, "errors": errors, "room": room}
 
 
 # 加工單（二點_加工表）------------------------------------------------------
 
-def create_process_order(conn, recipe_id, qty, due_date="", user_id=None, note=""):
+def create_process_order(conn, recipe_id, qty, due_date="", user_id=None, note="", plan_id=None):
     if qty <= 0:
         raise BusinessError("加工數量必須大於 0")
     if not conn.execute("SELECT 1 FROM recipe_inputs WHERE recipe_id = ?", (recipe_id,)).fetchone():
         raise BusinessError("此配方尚未設定原料")
     cur = conn.execute(
-        "INSERT INTO process_orders (recipe_id, qty, due_date, created_by, note) VALUES (?, ?, ?, ?, ?)",
-        (recipe_id, qty, due_date, user_id, note),
+        "INSERT INTO process_orders (recipe_id, qty, due_date, created_by, note, plan_id) VALUES (?, ?, ?, ?, ?, ?)",
+        (recipe_id, qty, due_date, user_id, note, plan_id),
     )
     return cur.lastrowid
 
 
-def _order(conn, order_id):
-    po = conn.execute(
-        """SELECT po.*, rc.product_id, rc.title, rc.self_input, m.name FROM process_orders po
-           JOIN recipes rc ON rc.id = po.recipe_id JOIN materials m ON m.id = rc.product_id WHERE po.id = ?""",
-        (order_id,),
-    ).fetchone()
-    if po is None:
-        raise BusinessError("找不到加工單")
-    return po
+def complete_process(conn, order_ids, user_id=None):
+    """加工完成（可一次多張）。加工品直接隨備料計畫出貨，不另外入庫。"""
+    order_ids = [int(x) for x in order_ids]
+    if not order_ids:
+        raise BusinessError("請先勾選要完成的加工單")
+    done = 0
+    for oid in order_ids:
+        row = conn.execute("SELECT status FROM process_orders WHERE id = ?", (oid,)).fetchone()
+        if row is None or row["status"] == "done":
+            continue
+        conn.execute("UPDATE process_orders SET status = 'done', good_qty = qty, confirmed_by = ? WHERE id = ?",
+                     (user_id, oid))
+        done += 1
+    if not done:
+        raise BusinessError("勾選的加工單都已完成")
+    return done
 
 
-def start_process(conn, order_id, user_id=None):
-    """開始加工：依配方扣除所有原料。"""
-    po = _order(conn, order_id)
-    if po["status"] != "todo":
-        raise BusinessError("只有「待加工」的加工單可以開始")
-    needs = {ri["raw_id"]: ceil(po["qty"] * ri["qty_per_unit"]) for ri in recipe_inputs(conn, po["recipe_id"])}
-    require_stock(conn, needs)
-    for raw_id, need in needs.items():
-        record_move(conn, raw_id, -need, "process_out", "process", order_id, f"加工 {po['name']}", user_id)
-    conn.execute("UPDATE process_orders SET status = 'doing' WHERE id = ?", (order_id,))
-
-
-def finish_process(conn, order_id, good_qty):
-    po = _order(conn, order_id)
-    if po["status"] != "doing":
-        raise BusinessError("只有「加工中」的加工單可以回報完成")
-    if good_qty < 0:
-        raise BusinessError("良品數不可為負數")
-    conn.execute("UPDATE process_orders SET status = 'review', good_qty = ? WHERE id = ?", (good_qty, order_id))
-
-
-def confirm_process(conn, order_id, user_id=None):
-    po = _order(conn, order_id)
-    if po["status"] != "review":
-        raise BusinessError("只有「待確認」的加工單可以確認入庫")
-    if not po["self_input"]:  # 檢查／分裝類加工不改變產物庫存
-        record_move(conn, po["product_id"], po["good_qty"], "process_in", "process", order_id, "加工完成入庫", user_id)
-    conn.execute("UPDATE process_orders SET status = 'done', confirmed_by = ? WHERE id = ?", (user_id, order_id))
+def reopen_process(conn, order_id):
+    conn.execute("UPDATE process_orders SET status = 'todo', good_qty = NULL, confirmed_by = NULL WHERE id = ?",
+                 (order_id,))
 
 
 # 出貨單（二點+三點_出貨單）-------------------------------------------------
@@ -688,12 +753,25 @@ def create_shipment(conn, plan_id, lesson_id, user_id=None):
     if not plan_categories(plan):
         raise BusinessError("此計畫尚未勾選任何「所需採購分類」")
     rows, errors = lesson_demand(conn, plan, lesson_id)
+    # 教室端器材不照總表出貨，只出教室回報缺少的部分（整個計畫只出一次）
+    rows = [r for r in rows if r["category"] not in ROOM_CATEGORIES]
+    marks = ",".join("?" * len(ROOM_CATEGORIES))
+    room_sent = conn.execute(
+        f"""SELECT 1 FROM shipment_lines sl JOIN shipments s ON s.id = sl.shipment_id
+            WHERE s.plan_id = ? AND s.id != ? AND sl.category IN ({marks})""",
+        (plan_id, existing["id"] if existing else 0, *ROOM_CATEGORIES)).fetchone()
+    if not room_sent:
+        for item in room_check(conn, plan)["items"]:
+            line = item["line"]
+            if line is not None and line["short_qty"] > 0:
+                rows.append({"material_id": item["material_id"], "category": item["category"],
+                             "qty": line["short_qty"], "remark": "教室回報缺少" + (f"：{line['note']}" if line["note"] else "")})
     if not rows:
         raise BusinessError("沒有可出貨的材料（請確認分類勾選與總表資料）" + ("：" + "；".join(errors) if errors else ""))
     if plan["reuse_fixed"]:
         shipped = shipped_fixed(conn, plan_id, existing["id"] if existing else None)
         for r in rows:
-            if r["category"] in FIXED_CATEGORIES:
+            if r["category"] in FIXED_CATEGORIES and r["category"] not in ROOM_CATEGORIES:
                 already = shipped[(r["material_id"], r["category"])]
                 if already:
                     r["remark"] = "；".join(x for x in (f"本計畫已出貨 {fmt(already)}，補差額", r["remark"]) if x)
@@ -717,24 +795,18 @@ def create_shipment(conn, plan_id, lesson_id, user_id=None):
 
 
 def ship_shipment(conn, shipment_id, packed=None, user_id=None):
-    """二點清點出貨：packed = {line_id: qty}，未填者以出貨量計。扣庫存。"""
+    """清點出貨：packed = {line_id: qty}，未填者以出貨量計。出貨品屬於本計畫，不扣餘料。"""
     s = conn.execute("SELECT * FROM shipments WHERE id = ?", (shipment_id,)).fetchone()
     if s["status"] != "draft":
         raise BusinessError("此出貨單已出貨")
     packed = packed or {}
     lines = conn.execute("SELECT * FROM shipment_lines WHERE shipment_id = ?", (shipment_id,)).fetchall()
     qtys = {line["id"]: packed.get(line["id"], line["planned_qty"]) for line in lines}
-    needs = defaultdict(float)
     for line in lines:
         if qtys[line["id"]] < 0:
             raise BusinessError("清點數量不可為負數")
-        needs[line["material_id"]] += qtys[line["id"]]
-    require_stock(conn, needs)
-    lesson = conn.execute("SELECT code FROM lessons WHERE id = ?", (s["lesson_id"],)).fetchone()
     for line in lines:
         conn.execute("UPDATE shipment_lines SET packed_qty = ? WHERE id = ?", (qtys[line["id"]], line["id"]))
-        record_move(conn, line["material_id"], -qtys[line["id"]], "ship", "shipment", shipment_id,
-                    f"出貨 {lesson['code']}", user_id)
     conn.execute(
         "UPDATE shipments SET status = 'shipped', shipped_by = ?, shipped_at = datetime('now','localtime') WHERE id = ?",
         (user_id, shipment_id),
@@ -742,7 +814,7 @@ def ship_shipment(conn, shipment_id, packed=None, user_id=None):
 
 
 def receive_shipment(conn, shipment_id, received_line_ids, user_id=None):
-    """三點清點確認：勾選實際收到的品項。"""
+    """教室簽收：勾選實際收到的品項。"""
     s = conn.execute("SELECT * FROM shipments WHERE id = ?", (shipment_id,)).fetchone()
     if s["status"] != "shipped":
         raise BusinessError("只有「已出貨」的出貨單可以確認收貨")
@@ -751,16 +823,6 @@ def receive_shipment(conn, shipment_id, received_line_ids, user_id=None):
         conn.execute("UPDATE shipment_lines SET received = ? WHERE id = ?", (int(line["id"] in received_line_ids), line["id"]))
     conn.execute(
         "UPDATE shipments SET status = 'received', received_by = ?, received_at = datetime('now','localtime') WHERE id = ?",
-        (user_id, shipment_id),
-    )
-
-
-def approve_shipment(conn, shipment_id, user_id):
-    s = conn.execute("SELECT * FROM shipments WHERE id = ?", (shipment_id,)).fetchone()
-    if s["status"] == "draft":
-        raise BusinessError("出貨後才能簽核")
-    conn.execute(
-        "UPDATE shipments SET approved_by = ?, approved_at = datetime('now','localtime') WHERE id = ?",
         (user_id, shipment_id),
     )
 
@@ -898,7 +960,6 @@ def replenish_equipment(conn, line_id, user_id=None):
     need = max(0, std["standard_qty"] - line["good_qty"])
     if need == 0:
         raise BusinessError("此項目不需撥補")
-    require_stock(conn, {line["material_id"]: need})
     record_move(conn, line["material_id"], -need, "equip_out", "equipment_check", line["check_id"],
                 f"撥補 {line['classroom']}", user_id)
     conn.execute("UPDATE equipment_check_lines SET replenished = 1, good_qty = good_qty + ? WHERE id = ?", (need, line_id))
@@ -911,18 +972,7 @@ def replenish_equipment(conn, line_id, user_id=None):
 PO_STATUS = {"ordered": "已下單", "received": "已到貨", "cancelled": "已取消"}
 
 
-def open_purchase_qty(conn):
-    """已下單、尚未到貨的數量（計入採購需求的可用量，避免重複下單）。"""
-    result = defaultdict(float)
-    for r in conn.execute(
-        """SELECT pol.material_id, SUM(MAX(pol.qty - pol.received_qty, 0)) AS q FROM purchase_order_lines pol
-           JOIN purchase_orders po ON po.id = pol.po_id WHERE po.status = 'ordered' GROUP BY pol.material_id"""
-    ):
-        result[r["material_id"]] = r["q"]
-    return result
-
-
-def create_purchase_orders(conn, items, user_id=None, note=""):
+def create_purchase_orders(conn, items, user_id=None, note="", plan_id=None):
     """items = {material_id: qty}；依材料的廠商分成多張採購單，回傳採購單 id 清單。"""
     by_supplier = defaultdict(dict)
     for mid, qty in items.items():
@@ -936,8 +986,8 @@ def create_purchase_orders(conn, items, user_id=None, note=""):
         raise BusinessError("請至少勾選一項並填寫數量")
     ids = []
     for supplier in sorted(by_supplier):
-        po = conn.execute("INSERT INTO purchase_orders (supplier, note, created_by) VALUES (?, ?, ?)",
-                          (supplier, note, user_id)).lastrowid
+        po = conn.execute("INSERT INTO purchase_orders (supplier, note, created_by, plan_id) VALUES (?, ?, ?, ?)",
+                          (supplier, note, user_id, plan_id)).lastrowid
         for mid, qty in by_supplier[supplier].items():
             conn.execute("INSERT INTO purchase_order_lines (po_id, material_id, qty) VALUES (?, ?, ?)", (po, mid, qty))
         ids.append(po)
@@ -945,18 +995,18 @@ def create_purchase_orders(conn, items, user_id=None, note=""):
 
 
 def receive_purchase_order(conn, po_id, received, user_id=None):
-    """received = {line_id: 本次到貨數量}；入庫，全部到齊時採購單完成。"""
+    """received = {line_id: 本次到貨數量}；登記到貨，全部到齊時採購單完成。
+
+    採購品屬於該備料計畫，直接用於備料與出貨，不計入餘料。"""
     po = conn.execute("SELECT * FROM purchase_orders WHERE id = ?", (po_id,)).fetchone()
     if po is None or po["status"] != "ordered":
-        raise BusinessError("只有「已下單」的採購單可以入庫")
+        raise BusinessError("只有「已下單」的採購單可以登記到貨")
     lines = {r["id"]: r for r in conn.execute("SELECT * FROM purchase_order_lines WHERE po_id = ?", (po_id,))}
     total = 0
     for line_id, qty in received.items():
         line = lines.get(line_id)
         if line is None or qty <= 0:
             continue
-        record_move(conn, line["material_id"], qty, "purchase", "purchase_order", po_id,
-                    f"採購單 #{po_id}" + (f"（{po['supplier']}）" if po["supplier"] else ""), user_id)
         conn.execute("UPDATE purchase_order_lines SET received_qty = received_qty + ? WHERE id = ?", (qty, line_id))
         total += 1
     if not total:
@@ -1030,17 +1080,17 @@ def _shift(day, n):
     return (date.fromisoformat(day) + timedelta(days=n)).isoformat()
 
 
-def plan_schedule(conn, plan, report_rows=None):
+def plan_schedule(conn, plan, req=None):
     """各站-堂依上課日期倒推的里程碑與完成狀態。"""
     lessons = conn.execute(
         """SELECT l.id, l.code, l.title, pl.class_date, s.id AS shipment_id, s.status AS shipment_status
            FROM plan_lessons pl JOIN lessons l ON l.id = pl.lesson_id
            LEFT JOIN shipments s ON s.plan_id = pl.plan_id AND s.lesson_id = l.id
            WHERE pl.plan_id = ? ORDER BY pl.class_date IS NULL, pl.class_date, l.code""", (plan["id"],)).fetchall()
-    if report_rows is None:
-        report_rows, _ = purchase_report(conn, [plan["id"]])
-    need_purchase = {r["material"]["id"] for r in report_rows if r["action"] in ("purchase", "purchase_process")}
-    need_process = {r["material"]["id"] for r in report_rows if r["action"] in ("process", "purchase_process")}
+    if req is None:
+        req = plan_requirements(conn, plan["id"])
+    need_purchase = {r["material"]["id"] for r in req["purchase"] if r["to_buy"] > 0}
+    need_process = {r["material"]["id"] for r in req["process"] if r["finished"] + EPS < r["qty"]}
     today_s = today()
     result = []
     for l in lessons:
@@ -1057,7 +1107,7 @@ def plan_schedule(conn, plan, report_rows=None):
                  "detail": f"{w_cnt} 項待加工" if w_cnt and not shipped else ""},
                 {"key": "ship", "label": "出貨", "date": _shift(d, -plan["ship_lead"]), "done": shipped,
                  "detail": "" if shipped else ("出貨單草稿" if l["shipment_id"] else "未產生出貨單")},
-                {"key": "receive", "label": "三點收貨", "date": d, "done": l["shipment_status"] == "received", "detail": ""},
+                {"key": "receive", "label": "教室簽收", "date": d, "done": l["shipment_status"] == "received", "detail": ""},
             ]
             for st in steps:
                 st["overdue"] = not st["done"] and st["date"] < today_s
@@ -1074,9 +1124,8 @@ def upcoming_tasks(conn, days=7):
             "SELECT 1 FROM plan_lessons pl JOIN plans p ON p.id = pl.plan_id WHERE p.status != 'closed'"
             " AND pl.class_date IS NOT NULL").fetchone():
         return tasks
-    rows, _ = purchase_report(conn)
     for plan in plans:
-        for l in plan_schedule(conn, plan, rows):
+        for l in plan_schedule(conn, plan):
             for st in l["steps"]:
                 if st["overdue"] or (not st["done"] and st["date"] <= _shift(today(), days)):
                     tasks.append({"plan_id": plan["id"], "plan": plan["name"], "lesson_id": l["id"], "code": l["code"],
@@ -1103,13 +1152,24 @@ def copy_plan(conn, plan_id, name, year=None, season=None, shift_days=None, user
     return new_id
 
 
+def close_plan(conn, plan_id):
+    """結案：未出貨的出貨單一併刪除，未完成的加工單取消。"""
+    conn.execute("DELETE FROM shipments WHERE plan_id = ? AND status = 'draft'", (plan_id,))
+    conn.execute("DELETE FROM process_orders WHERE plan_id = ? AND status != 'done'", (plan_id,))
+    conn.execute("UPDATE plans SET status = 'closed' WHERE id = ?", (plan_id,))
+
+
 def dashboard(conn):
-    on_hand = stock_on_hand(conn)
-    low_stock = [
-        {"material": m, "on_hand": on_hand[m["id"]]}
-        for m in conn.execute("SELECT * FROM materials WHERE active = 1 AND safety_stock > 0 ORDER BY name")
-        if on_hand[m["id"]] < m["safety_stock"]
-    ]
+    open_plans = conn.execute("SELECT * FROM plans WHERE status != 'closed' ORDER BY id DESC").fetchall()
+    plan_rows = []
+    for plan in open_plans:
+        req = plan_requirements(conn, plan["id"])
+        plan_rows.append({
+            "plan": plan,
+            "to_purchase": sum(1 for r in req["purchase"] if r["to_buy"] > 0),
+            "to_process": sum(1 for r in req["process"] if r["finished"] + EPS < r["qty"]),
+            "room_confirmed": req["room"]["confirmed"], "room_items": len(req["room"]["items"]),
+        })
     pending = conn.execute(
         """SELECT p.id AS plan_id, p.name AS plan, l.id AS lesson_id, l.code, s.id AS shipment_id, s.status
            FROM plans p JOIN plan_lessons pl ON pl.plan_id = p.id JOIN lessons l ON l.id = pl.lesson_id
@@ -1118,18 +1178,22 @@ def dashboard(conn):
            ORDER BY p.id, l.code"""
     ).fetchall()
     open_process = conn.execute(
-        """SELECT po.*, m.name, m.unit, rc.title FROM process_orders po JOIN recipes rc ON rc.id = po.recipe_id
-           JOIN materials m ON m.id = rc.product_id WHERE po.status != 'done' ORDER BY po.due_date, po.id"""
+        """SELECT po.*, m.name, m.unit, rc.title, p.name AS plan_name FROM process_orders po
+           JOIN recipes rc ON rc.id = po.recipe_id JOIN materials m ON m.id = rc.product_id
+           LEFT JOIN plans p ON p.id = po.plan_id WHERE po.status != 'done' ORDER BY po.due_date, po.id"""
+    ).fetchall()
+    to_sign = conn.execute(
+        """SELECT s.id, p.name AS plan, l.code FROM shipments s JOIN plans p ON p.id = s.plan_id
+           JOIN lessons l ON l.id = s.lesson_id WHERE s.status = 'shipped' AND p.status != 'closed' ORDER BY s.id"""
     ).fetchall()
     equipment = [e for e in equipment_status(conn) if e["shortfall"] > 0 and not e["replenished"]]
-    rows, _ = purchase_report(conn)
     return {
-        "low_stock": low_stock,
+        "plans": plan_rows,
         "pending": pending,
         "open_process": open_process,
+        "to_sign": to_sign,
+        "room_pending": [r for r in plan_rows if r["room_items"] and not r["room_confirmed"]],
         "equipment": equipment,
-        "to_purchase": sum(1 for r in rows if r["action"] == "purchase"),
-        "to_process": sum(1 for r in rows if r["action"] == "process"),
         "tasks": upcoming_tasks(conn),
         "health": _health_counts(conn),
         "open_pos": conn.execute("SELECT COUNT(*) FROM purchase_orders WHERE status = 'ordered'").fetchone()[0],

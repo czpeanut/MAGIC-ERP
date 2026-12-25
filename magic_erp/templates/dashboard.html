@@ -3,9 +3,32 @@
 {% block content %}
 <h1>待辦總覽</h1>
 <ol class="steps">
-  <li><b>1</b>匯入／維護總表</li><li><b>2</b>建立備料計畫（教室備料資訊）</li><li><b>3</b>一點盤點</li>
-  <li><b>4</b>採購需求 → 採購入庫</li><li><b>5</b>二點加工</li><li><b>6</b>二點清點出貨</li><li><b>7</b>三點確認收貨</li>
+  <li><b>1</b>課程人員：維護總表與加工配方</li><li><b>2</b>行政：建立備料計畫</li><li><b>3</b>教室：確認教室器材</li>
+  <li><b>4</b>行政：採購（可扣餘料）</li><li><b>5</b>行政：加工</li><li><b>6</b>行政：清點出貨</li><li><b>7</b>教室：簽收材料包</li>
 </ol>
+
+{% if can('site') %}
+<div class="grid">
+  <div class="card">
+    <h2>待確認教室器材 <span class="tag {{ 'warn' if d.room_pending }}">{{ d.room_pending|length }}</span></h2>
+    <table>
+      {% for r in d.room_pending %}
+      <tr><td>{{ r.plan.name }}</td><td><a class="btn small" href="{{ url_for('main.room_check_detail', pid=r.plan.id) }}">去確認</a></td></tr>
+      {% else %}<tr><td class="muted">沒有待確認的項目</td></tr>{% endfor %}
+    </table>
+  </div>
+  <div class="card">
+    <h2>待簽收出貨包 <span class="tag {{ 'warn' if d.to_sign }}">{{ d.to_sign|length }}</span></h2>
+    <table>
+      {% for s in d.to_sign %}
+      <tr><td>{{ s.plan }}</td><td>{{ s.code }}</td><td><a class="btn small" href="{{ url_for('main.shipment_detail', sid=s.id) }}">簽收</a></td></tr>
+      {% else %}<tr><td class="muted">沒有待簽收的出貨包</td></tr>{% endfor %}
+    </table>
+  </div>
+</div>
+{% endif %}
+
+{% if can('office') %}
 {% if d.tasks %}
 <div class="card">
   <h2>本週待辦與逾期 <span class="tag {{ 'bad' if d.tasks|selectattr('overdue')|list }}">{{ d.tasks|length }}</span></h2>
@@ -14,27 +37,29 @@
     {% for t in d.tasks %}
     <tr class="{{ 'bad' if t.overdue }}"><td>{{ t.date }}{% if t.overdue %} <span class="tag bad">逾期</span>{% endif %}</td>
       <td>{{ t.label }}</td><td><a href="{{ url_for('main.plan_detail', pid=t.plan_id) }}">{{ t.plan }}</a></td><td>{{ t.code }}</td>
-      <td>{% if t.key in ('purchase', 'process') %}<a href="{{ url_for('main.purchase', plan=t.plan_id) }}">{{ t.detail }}</a>
+      <td>{% if t.key == 'purchase' %}<a href="{{ url_for('main.purchase', plan=t.plan_id) }}">{{ t.detail }}</a>
+          {% elif t.key == 'process' %}<a href="{{ url_for('main.process', plan=t.plan_id) }}">{{ t.detail }}</a>
           {% elif t.shipment_id %}<a href="{{ url_for('main.shipment_detail', sid=t.shipment_id) }}">{{ t.detail or '查看出貨單' }}</a>
           {% else %}{{ t.detail }}{% endif %}</td></tr>
     {% endfor %}
   </table>
 </div>
 {% endif %}
+<div class="card">
+  <h2>進行中的備料計畫 <span class="tag">{{ d.plans|length }}</span></h2>
+  <table>
+    <tr><th>計畫</th><th>狀態</th><th class="n">待採購</th><th class="n">待加工</th><th>教室器材確認</th></tr>
+    {% for r in d.plans %}
+    <tr><td><a href="{{ url_for('main.plan_detail', pid=r.plan.id) }}">{{ r.plan.name }}</a></td>
+      <td><span class="tag {{ r.plan.status }}">{{ PLAN_STATUS[r.plan.status] }}</span></td>
+      <td class="n"><a href="{{ url_for('main.purchase', plan=r.plan.id) }}" class="{{ 'bad' if r.to_purchase }}">{{ r.to_purchase }}</a></td>
+      <td class="n"><a href="{{ url_for('main.process', plan=r.plan.id) }}" class="{{ 'bad' if r.to_process }}">{{ r.to_process }}</a></td>
+      <td>{% if not r.room_items %}<span class="muted">—（無）</span>{% elif r.room_confirmed %}<span class="tag ok">已確認</span>{% else %}<span class="tag warn">待教室確認</span>{% endif %}</td></tr>
+    {% else %}<tr><td colspan="5" class="muted">沒有進行中的計畫</td></tr>{% endfor %}
+  </table>
+  {% if d.open_pos %}<p><a href="{{ url_for('main.purchase_orders') }}">{{ d.open_pos }} 張採購單待到貨 →</a></p>{% endif %}
+</div>
 <div class="grid">
-  <div class="card">
-    <h2>資料健檢</h2>
-    <p>{% if d.health.error %}<span class="stat bad">{{ d.health.error }}</span> 需修正　{% endif %}
-       {% if d.health.warn %}<span class="stat">{{ d.health.warn }}</span> 請確認{% endif %}
-       {% if not d.health.error and not d.health.warn %}<span class="tag ok">沒有需處理的問題</span>{% endif %}</p>
-    <p><a href="{{ url_for('main.health') }}">查看資料健檢 →</a></p>
-  </div>
-  <div class="card">
-    <h2>採購／加工建議</h2>
-    <p><span class="stat {{ 'bad' if d.to_purchase }}">{{ d.to_purchase }}</span> 項需採購　
-       <span class="stat {{ 'bad' if d.to_process }}">{{ d.to_process }}</span> 項需加工</p>
-    <p><a href="{{ url_for('main.purchase') }}">查看採購需求 →</a>{% if d.open_pos %}　<a href="{{ url_for('main.purchase_orders') }}">{{ d.open_pos }} 張採購單待到貨</a>{% endif %}</p>
-  </div>
   <div class="card">
     <h2>執行中計畫：未完成出貨 <span class="tag">{{ d.pending|length }}</span></h2>
     <table>
@@ -47,31 +72,36 @@
     </table>
   </div>
   <div class="card">
-    <h2>低於安全存量 <span class="tag {{ 'bad' if d.low_stock }}">{{ d.low_stock|length }}</span></h2>
+    <h2>待加工 <span class="tag">{{ d.open_process|length }}</span></h2>
     <table>
-      <tr><th>材料</th><th class="n">現有</th><th class="n">安全存量</th></tr>
-      {% for r in d.low_stock %}
-      <tr><td><a href="{{ url_for('main.material_edit', mid=r.material.id) }}">{{ r.material.name }}</a></td><td class="n bad">{{ r.on_hand|fmt }}</td><td class="n">{{ r.material.safety_stock|fmt }} {{ r.material.unit }}</td></tr>
-      {% else %}<tr><td colspan="3" class="muted">無</td></tr>{% endfor %}
-    </table>
-  </div>
-  <div class="card">
-    <h2>進行中加工單 <span class="tag">{{ d.open_process|length }}</span></h2>
-    <table>
-      <tr><th>#</th><th>加工品</th><th class="n">數量</th><th>狀態</th></tr>
+      <tr><th>計畫</th><th>加工品</th><th class="n">數量</th></tr>
       {% for p in d.open_process %}
-      <tr><td>{{ p.id }}</td><td>{{ p.name }} <span class="muted">{{ p.title }}</span></td><td class="n">{{ p.qty|fmt }} {{ p.unit }}</td><td><span class="tag {{ p.status }}">{{ PROCESS_STATUS[p.status] }}</span></td></tr>
-      {% else %}<tr><td colspan="4" class="muted">無</td></tr>{% endfor %}
-    </table>
-  </div>
-  <div class="card">
-    <h2>教室器材需補 <span class="tag {{ 'bad' if d.equipment }}">{{ d.equipment|length }}</span></h2>
-    <table>
-      <tr><th>教室</th><th>器材</th><th class="n">需補</th></tr>
-      {% for e in d.equipment %}
-      <tr><td><a href="{{ url_for('main.classroom_detail', rid=e.classroom_id) }}">{{ e.classroom }}</a></td><td>{{ e.name }}</td><td class="n bad">{{ e.shortfall|fmt }}</td></tr>
+      <tr><td class="muted">{{ p.plan_name or '—' }}</td><td>{{ p.name }} <span class="muted">{{ p.title }}</span></td><td class="n">{{ p.qty|fmt }} {{ p.unit }}</td></tr>
       {% else %}<tr><td colspan="3" class="muted">無</td></tr>{% endfor %}
     </table>
   </div>
 </div>
+{% endif %}
+
+{% if can('site', 'office') and d.equipment %}
+<div class="card">
+  <h2>教室器材需補 <span class="tag bad">{{ d.equipment|length }}</span></h2>
+  <table>
+    <tr><th>教室</th><th>器材</th><th class="n">需補</th></tr>
+    {% for e in d.equipment %}
+    <tr><td><a href="{{ url_for('main.classroom_detail', rid=e.classroom_id) }}">{{ e.classroom }}</a></td><td>{{ e.name }}</td><td class="n bad">{{ e.shortfall|fmt }}</td></tr>
+    {% endfor %}
+  </table>
+</div>
+{% endif %}
+
+{% if can('designer') %}
+<div class="card">
+  <h2>資料健檢</h2>
+  <p>{% if d.health.error %}<span class="stat bad">{{ d.health.error }}</span> 需修正　{% endif %}
+     {% if d.health.warn %}<span class="stat">{{ d.health.warn }}</span> 請確認{% endif %}
+     {% if not d.health.error and not d.health.warn %}<span class="tag ok">沒有需處理的問題</span>{% endif %}</p>
+  <p><a href="{{ url_for('main.health') }}">查看資料健檢 →</a></p>
+</div>
+{% endif %}
 {% endblock %}

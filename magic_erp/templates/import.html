@@ -38,7 +38,7 @@
     <tr><td colspan="7">
       {% if r.errors %}<ul class="err-list">{% for e in r.errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
       {% if r.warnings %}<ul class="warn-list">{% for w in r.warnings %}<li>{{ w }}</li>{% endfor %}</ul>{% endif %}
-      {% if r.suggestions and can('designer', 'office', 'warehouse') %}
+      {% if r.suggestions and can('designer') %}
       <div class="assist"><b>一鍵處理</b>（設定後會記住，下次匯入自動套用；處理完請再匯入一次）
         <ul style="margin:4px 0 0; padding-left:20px">
         {% for sg in r.suggestions %}

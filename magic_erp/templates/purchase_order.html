@@ -5,7 +5,7 @@
   <span class="tag {{ 'ok' if po.status == 'received' else 'warn' }}">{{ PO_STATUS[po.status] }}</span>
   <span class="no-print"><a class="btn secondary small" href="javascript:print()">列印</a>
   <a class="btn secondary small" href="?format=xlsx">下載 Excel</a></span></h1>
-<p class="hint">建立：{{ po.created_at }} {{ po.creator or '' }}{% if po.received_at %}　到貨：{{ po.received_at }} {{ po.receiver or '' }}{% endif %}{% if po.note %}　備註：{{ po.note }}{% endif %}</p>
+<p class="hint">{% if po.plan_name %}備料計畫：<a href="{{ url_for('main.purchase', plan=po.plan_id) }}">{{ po.plan_name }}</a>　{% endif %}建立：{{ po.created_at }} {{ po.creator or '' }}{% if po.received_at %}　到貨：{{ po.received_at }} {{ po.receiver or '' }}{% endif %}{% if po.note %}　備註：{{ po.note }}{% endif %}</p>
 <form method="post">{{ csrf_field() }}
 <div class="card">
   <table>
@@ -18,13 +18,13 @@
       <td class="wrap muted">{{ l.purchase_note }}</td></tr>
     {% endfor %}
   </table>
-  {% if po.status == 'ordered' and can('warehouse', 'office') %}
+  {% if po.status == 'ordered' and can('office') %}
   <p class="no-print">
-    <button name="action" value="receive">到貨入庫</button>
+    <button name="action" value="receive">登記到貨</button>
     <button name="action" value="close" class="secondary" onclick="return confirm('剩下未到貨的數量不再等待？')">結案（不再等待剩餘）</button>
     <button name="action" value="cancel" class="danger" onclick="return confirm('取消這張採購單？')">取消採購單</button>
   </p>
-  <p class="hint no-print">「本次到貨」預設為尚未到貨的數量，可修改為實際到貨數；部分到貨時採購單會保留，剩餘數量繼續計入「已訂購」。</p>
+  <p class="hint no-print">「本次到貨」預設為尚未到貨的數量，可修改為實際到貨數；部分到貨時採購單會保留。採購品直接用於本計畫備料，不會加進餘料。</p>
   {% endif %}
 </div>
 </form>

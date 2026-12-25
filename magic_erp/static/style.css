@@ -80,7 +80,7 @@ td input[type=number] { width:80px; }
 input[type=checkbox] { accent-color:var(--brand); }
 
 /* ── 按鈕：右上切角 ── */
-button, .btn { font:inherit; font-weight:600; padding:6px 16px 6px 12px; border:1px solid var(--brand); background:var(--brand); color:#fff;
+button, .btn { white-space:nowrap; font:inherit; font-weight:600; padding:6px 16px 6px 12px; border:1px solid var(--brand); background:var(--brand); color:#fff;
   cursor:pointer; text-decoration:none; display:inline-block; border-radius:0;
   clip-path:polygon(0 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, 0 100%); }
 button:hover, .btn:hover { background:var(--brand-dark); border-color:var(--brand-dark); }

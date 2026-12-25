@@ -1,9 +1,15 @@
 {% extends 'base.html' %}
 {% block title %}採購單{% endblock %}
 {% block content %}
-<h1>採購單 <a class="btn secondary small" href="{{ url_for('main.purchase') }}">← 採購需求</a></h1>
-<p class="no-print"><a href="?status=ordered">已下單</a> · <a href="?status=received">已到貨</a> · <a href="?status=cancelled">已取消</a> · <a href="?status=all">全部</a></p>
+<h1>採購單 <a class="btn secondary small" href="{{ url_for('main.purchase', plan=plan_id) if plan_id else url_for('main.purchase') }}">← 採購需求</a></h1>
+<form class="form-row no-print" style="margin-bottom:12px">
+  <label>備料計畫<select name="plan"><option value="">全部計畫</option>{% for p in plans %}<option value="{{ p.id }}" {{ 'selected' if p.id == plan_id }}>{{ p.name }}</option>{% endfor %}</select></label>
+  <label>狀態<select name="status">{% for k, v in [('ordered', '已下單'), ('received', '已到貨'), ('cancelled', '已取消'), ('all', '全部')] %}<option value="{{ k }}" {{ 'selected' if status == k }}>{{ v }}</option>{% endfor %}</select></label>
+  <button class="secondary">篩選</button>
+</form>
+{% for (pid, pname), rows in groups.items() %}
 <div class="card">
+  <h2>{{ pname }} <span class="tag">{{ rows|length }} 張</span></h2>
   <table>
     <tr><th>#</th><th>廠商</th><th class="n">品項</th><th class="n">已到齊</th><th>狀態</th><th>建立</th><th>備註</th></tr>
     {% for po in rows %}
@@ -11,7 +17,8 @@
       <td class="n">{{ po.line_count }}</td><td class="n">{{ po.done_count or 0 }}</td>
       <td><span class="tag {{ 'ok' if po.status == 'received' else ('closed' if po.status == 'cancelled' else 'warn') }}">{{ PO_STATUS[po.status] }}</span></td>
       <td class="muted">{{ po.created_at }} {{ po.display_name or '' }}</td><td>{{ po.note }}</td></tr>
-    {% else %}<tr><td colspan="7" class="muted">無</td></tr>{% endfor %}
+    {% endfor %}
   </table>
 </div>
+{% else %}<div class="card"><p class="muted">沒有符合的採購單</p></div>{% endfor %}
 {% endblock %}

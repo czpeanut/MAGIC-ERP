@@ -4,7 +4,7 @@ from pathlib import Path
 from flask import current_app, g
 
 SCHEMA = Path(__file__).with_name("schema.sql")
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 
 # 舊資料庫升級時補上的欄位（新資料庫由 schema.sql 直接建立）
@@ -15,6 +15,8 @@ ADDED_COLUMNS = [
     ("plans", "process_lead", "INTEGER NOT NULL DEFAULT 7"),
     ("plans", "ship_lead", "INTEGER NOT NULL DEFAULT 3"),
     ("plan_lessons", "class_date", "TEXT"),
+    ("purchase_orders", "plan_id", "INTEGER REFERENCES plans(id)"),  # v5：採購單／加工單歸屬備料計畫
+    ("process_orders", "plan_id", "INTEGER REFERENCES plans(id)"),
 ]
 
 
@@ -47,8 +49,11 @@ def init_schema(conn):
         )
     if has_tables:
         for table, column, ddl in ADDED_COLUMNS:
-            if not any(r[1] == column for r in conn.execute(f"PRAGMA table_info({table})")):
+            columns = [r[1] for r in conn.execute(f"PRAGMA table_info({table})")]
+            if columns and column not in columns:  # 資料表尚不存在時由 schema.sql 直接建立（含新欄位）
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
     conn.executescript(SCHEMA.read_text(encoding="utf-8"))
+    # v5：取消「倉儲」角色，併入「行政」
+    conn.execute("UPDATE users SET role = 'office' WHERE role = 'warehouse'")
     conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     conn.commit()

@@ -1,40 +1,64 @@
 {% extends 'base.html' %}
 {% block title %}加工{% endblock %}
-{% block content %}
-<h1>加工單（二點_加工表）</h1>
-<p class="hint">流程：待加工 →（開始，依配方扣所有原料）加工中 →（回報良品數）待確認 →（確認，良品入庫）已入庫。</p>
-{% if can('warehouse') and suggestions %}
-<div class="card">
-  <h2>依採購需求建議的加工量</h2>
-  <form method="post">{{ csrf_field() }}
-    <table>
-      <tr><th>加工品</th><th>加工標題</th><th>站-堂</th><th class="n">建議量</th><th class="n">本次加工</th></tr>
-      {% for r in suggestions %}
-      <tr><td>{{ r.material.name }}</td><td>{{ r.recipe.title }}</td><td class="muted">{{ r.lessons|join('、') }}</td>
-        <td class="n">{{ r.shortage|fmt }} {{ r.material.unit }}</td>
-        <td class="n"><input type="number" step="any" name="qty_{{ r.recipe.id }}" value="{{ r.shortage|fmt }}"></td></tr>
-      {% endfor %}
-    </table>
-    <div class="form-row" style="margin-top:8px"><label>需完成日<input type="date" name="due_date"></label><button>建立加工單</button></div>
-  </form>
-  <p class="hint">「採購＋分裝」類（原料包含產物本身）需先採購產物，加工只耗用其他原料。</p>
-</div>
-{% endif %}
-<div class="card">
-  <p class="no-print"><a href="?status=open">進行中</a> · <a href="?status=all">全部</a></p>
+{% macro order_table(orders, plan_id) %}
+<form method="post" action="{{ url_for('main.process_complete') }}">{{ csrf_field() }}<input type="hidden" name="plan" value="{{ plan_id or '' }}">
   <table>
-    <tr><th>#</th><th>加工品</th><th>加工標題／方法</th><th class="n">數量</th><th>耗用原料</th><th>需完成</th><th>狀態</th><th class="n">良品</th><th>操作</th></tr>
-    {% for r in rows %}
-    <tr><td>{{ r.id }}</td><td>{{ r.name }}</td><td><b>{{ r.title }}</b><div class="wrap muted">{{ r.method }}</div></td>
+    <tr><th class="no-print"><input type="checkbox" class="check-all" title="全選"></th><th>#</th><th>加工品</th><th>加工標題／方法</th>
+      <th class="n">數量</th><th>原料</th><th>需完成</th><th>狀態</th><th class="no-print"></th></tr>
+    {% for r in orders %}
+    {% set open = r.status != 'done' %}
+    <tr><td class="no-print">{% if open %}<input type="checkbox" name="order" value="{{ r.id }}" class="pick">{% endif %}</td>
+      <td>{{ r.id }}</td><td>{{ r.name }}</td><td><b>{{ r.title }}</b><div class="wrap muted">{{ r.method }}</div></td>
       <td class="n">{{ r.qty|fmt }} {{ r.unit }}</td>
       <td>{% for i in inputs[r.recipe_id] %}{{ i.name }} {{ (r.qty * i.qty_per_unit)|round(3)|fmt }}{{ i.unit }}{{ '、' if not loop.last }}{% endfor %}</td>
-      <td>{{ r.due_date }}</td><td><span class="tag {{ r.status }}">{{ PROCESS_STATUS[r.status] }}</span></td><td class="n">{{ r.good_qty|fmt }}</td>
-      <td>{% if can('warehouse') %}
-        {% if r.status == 'todo' %}<form class="inline" method="post" action="{{ url_for('main.process_action', oid=r.id, action='start') }}">{{ csrf_field() }}<button class="small">開始加工</button></form>
-        {% elif r.status == 'doing' %}<form class="inline" method="post" action="{{ url_for('main.process_action', oid=r.id, action='finish') }}">{{ csrf_field() }}<input type="number" step="any" name="good_qty" value="{{ r.qty|fmt }}"> <button class="small">回報完成</button></form>
-        {% elif r.status == 'review' %}<form class="inline" method="post" action="{{ url_for('main.process_action', oid=r.id, action='confirm') }}">{{ csrf_field() }}<button class="small">確認入庫</button></form>
-        {% else %}<span class="muted">{{ r.confirmer or '' }}</span>{% endif %}{% endif %}</td></tr>
-    {% else %}<tr><td colspan="9" class="muted">無加工單</td></tr>{% endfor %}
+      <td>{{ r.due_date }}</td>
+      <td><span class="tag {{ 'done' if not open else 'todo' }}">{{ PROCESS_STATUS[r.status] }}</span>{% if not open and r.confirmer %} <span class="muted">{{ r.confirmer }}</span>{% endif %}</td>
+      <td class="no-print">{% if open %}<button class="small" name="one" value="{{ r.id }}">完成</button>
+          {% else %}<button class="small secondary" formaction="{{ url_for('main.process_reopen', oid=r.id) }}">改回待加工</button>{% endif %}</td></tr>
+    {% endfor %}
   </table>
+  {% if orders|selectattr('status', 'ne', 'done')|list %}
+  <p class="no-print"><button>勾選的加工單全部完成</button></p>
+  {% endif %}
+</form>
+{% endmacro %}
+{% block content %}
+<h1>加工</h1>
+<p class="hint">依備料計畫分開列出。勾選要完成的加工單後按「全部完成」，或單筆按「完成」。加工品直接隨該計畫出貨，不另外入庫。</p>
+<p class="no-print"><a href="?status=open">只看待加工</a> · <a href="?status=all">含已完成</a></p>
+
+{% for sec in sections %}
+<div class="card" id="plan-{{ sec.plan.id }}">
+  <h2>{{ sec.plan.name }}{% if sec.plan.status == 'draft' %} <span class="tag draft">規劃中</span>{% endif %}
+    <a class="btn secondary small no-print" href="{{ url_for('main.purchase', plan=sec.plan.id) }}">採購需求</a></h2>
+  {% if sec.suggestions %}
+  <form method="post" class="no-print">{{ csrf_field() }}<input type="hidden" name="plan" value="{{ sec.plan.id }}">
+    <table>
+      <tr><th>還需開加工單</th><th>加工標題</th><th class="n">應加工</th><th class="n">已開</th><th class="n">本次加工</th></tr>
+      {% for r in sec.suggestions %}
+      <tr><td>{{ r.material.name }}</td><td>{{ r.recipe.title }}</td><td class="n">{{ r.qty|fmt }} {{ r.material.unit }}</td>
+        <td class="n">{{ r.created|fmt if r.created else '' }}</td>
+        <td class="n"><input type="number" step="any" name="qty_{{ r.recipe.id }}" value="{{ r.to_create|fmt }}"></td></tr>
+      {% endfor %}
+    </table>
+    <div class="form-row" style="margin-top:8px"><label>需完成日<input type="date" name="due_date"></label><button class="secondary">建立加工單</button></div>
+  </form>
+  {% endif %}
+  {% if sec.orders %}{{ order_table(sec.orders, sec.plan.id) }}{% elif not sec.suggestions %}<p class="muted">無</p>{% endif %}
 </div>
+{% else %}
+<div class="card"><p class="muted">目前沒有需要加工的備料計畫。</p></div>
+{% endfor %}
+
+{% if others %}
+<div class="card">
+  <h2>其他加工單 <span class="muted">（已結案計畫或舊版未指定計畫）</span></h2>
+  {{ order_table(others, None) }}
+</div>
+{% endif %}
 {% endblock %}
+{% block scripts %}<script>
+document.querySelectorAll(".check-all").forEach((box) => box.addEventListener("change", () =>
+  box.closest("table").querySelectorAll(".pick").forEach((c) => (c.checked = box.checked))));
+{% if focus %}document.getElementById("plan-{{ focus }}")?.scrollIntoView();{% endif %}
+</script>{% endblock %}

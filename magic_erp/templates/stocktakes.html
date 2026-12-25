@@ -1,9 +1,9 @@
 {% extends 'base.html' %}
 {% block title %}盤點{% endblock %}
 {% block content %}
-<h1>庫存盤點（一點）</h1>
+<h1>餘料盤點</h1>
 <p class="hint">建立時記下當下帳面數量；輸入實盤數後過帳，差異自動產生「盤點調整」。可只盤某個備料計畫用到的材料（含加工原料）。</p>
-{% if can('warehouse') %}
+{% if can('office') %}
 <div class="card">
   <form method="post" class="form-row">{{ csrf_field() }}
     <label>盤點日期<input type="date" name="date" value="{{ today }}"></label>

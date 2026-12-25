@@ -1,0 +1,43 @@
+{% extends 'base.html' %}
+{% block title %}教室備料確認 · {{ plan.name }}{% endblock %}
+{% block content %}
+<h1>教室備料確認：{{ plan.name }}
+  {% if rc.confirmed %}<span class="tag ok">已確認</span>{% else %}<span class="tag warn">待確認</span>{% endif %}</h1>
+<p class="hint">{% if classroom %}教室：{{ classroom }}　{% endif %}請逐項確認教室現有器材是否足夠。
+  <b>有備妥就打勾</b>；不夠的不要勾，並填「缺少數量」（空白＝全部缺）。缺少的會由行政採購並隨出貨單送到。
+  {% if rc.head and rc.head.confirmed_at %}<br>上次確認：{{ rc.head.display_name or '' }} {{ rc.head.confirmed_at }}{% endif %}</p>
+{% set editable = can('site') and plan.status != 'closed' %}
+<form method="post">{{ csrf_field() }}
+<div class="card">
+  <table>
+    <tr><th>{% if editable %}<label><input type="checkbox" id="all-ready"> 全部已備妥</label>{% else %}已備妥{% endif %}</th><th>器材</th><th>分類</th><th class="n">需要數量</th><th class="n">缺少數量</th><th>備註</th><th>使用站-堂</th></tr>
+    {% for i in rc['items'] %}
+    {% set tag = i.material_id ~ '_' ~ ROOM_CATEGORIES.index(i.category) %}
+    {% set line = i.line %}
+    <tr class="{{ 'warn-text' if i.changed }}">
+      <td><input type="checkbox" name="ready_{{ tag }}" class="ready" value="1" {{ 'checked' if line and line.ready and not i.changed }} {{ 'disabled' if not editable }}></td>
+      <td>{{ i.name }}{% if i.changed %} <span class="tag warn">需要量已變更，請重新確認</span>{% elif not line %} <span class="tag warn">未確認</span>{% endif %}</td>
+      <td><span class="tag {{ CATEGORY_TAG[i.category] }}">{{ i.category }}</span></td>
+      <td class="n">{{ i.qty|fmt }} {{ i.unit }}</td>
+      <td class="n"><input type="number" step="any" min="0" name="short_{{ tag }}" class="short"
+          value="{{ line.short_qty|fmt if line and line.short_qty and not i.changed else '' }}" {{ 'disabled' if not editable }}></td>
+      <td><input name="note_{{ tag }}" value="{{ line.note if line else '' }}" size="18" {{ 'disabled' if not editable }}></td>
+      <td class="muted">{{ i.lessons|join('、') }}</td></tr>
+    {% else %}<tr><td colspan="7" class="muted">此計畫沒有教室端器材（或未勾選教室類分類）</td></tr>{% endfor %}
+  </table>
+  {% if editable and rc['items'] %}<p><button>送出確認</button></p>{% endif %}
+</div>
+</form>
+{% endblock %}
+{% block scripts %}<script>
+const all = document.getElementById("all-ready");
+all?.addEventListener("change", () => document.querySelectorAll(".ready").forEach((c) => {
+  c.checked = all.checked; c.closest("tr").querySelector(".short").value = "";
+}));
+document.querySelectorAll(".ready").forEach((c) => c.addEventListener("change", () => {
+  if (c.checked) c.closest("tr").querySelector(".short").value = "";
+}));
+document.querySelectorAll(".short").forEach((s) => s.addEventListener("input", () => {
+  if (s.value) s.closest("tr").querySelector(".ready").checked = false;
+}));
+</script>{% endblock %}

@@ -14,11 +14,10 @@ from .auth import create_user
 from .db import get_db
 
 USERS = [
-    ("admin", "系統管理員", "admin"),
-    ("designer", "課程設計", "designer"),
-    ("warehouse", "倉儲人員", "warehouse"),
-    ("site", "教室人員", "site"),
+    ("admin", "管理員", "admin"),
+    ("designer", "課程人員", "designer"),
     ("office", "行政人員", "office"),
+    ("site", "教室人員", "site"),
 ]
 
 HEADER = ["實驗名稱", "材料項目", "材料分類", "幾人一組", "單組數量", "單班數量", "產物\n計數單位", "多備數量", "多備單位",
@@ -103,7 +102,7 @@ def seed(conn):
              "量杯_500mL": 6, "色素粉_藍色": 50, "滴管": 20}
     for name, qty in stock.items():
         mid = conn.execute("SELECT id FROM materials WHERE name = ?", (name,)).fetchone()["id"]
-        svc.record_move(conn, mid, qty, "adjust", note="期初庫存", user_id=uid["warehouse"])
+        svc.record_move(conn, mid, qty, "adjust", note="期初庫存", user_id=uid["office"])
     conn.execute("UPDATE materials SET safety_stock = 50 WHERE name = '橡皮筋_18#'")
 
     for name, qty in [("量杯_500mL", 10), ("剪刀", 20)]:

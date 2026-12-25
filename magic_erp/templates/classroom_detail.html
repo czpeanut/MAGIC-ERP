@@ -11,7 +11,7 @@
       <td class="n">{{ e.good|fmt }}</td><td class="n">{{ e.damaged|fmt }}</td><td class="n">{{ e.missing|fmt }}</td><td>{{ e.line_note }}</td>
       <td class="n {{ 'bad' if e.shortfall and not e.replenished }}">{{ e.shortfall|fmt }}</td><td class="n">{{ on_hand[e.material_id]|fmt }}</td>
       <td>{% if e.replenished %}<span class="tag ok">已撥補</span>
-          {% elif e.shortfall and can('warehouse') %}<form class="inline" method="post" action="{{ url_for('main.equipment_replenish', line_id=e.line_id) }}">{{ csrf_field() }}<button class="small">從倉庫撥補</button></form>
+          {% elif e.shortfall and can('office') %}<form class="inline" method="post" action="{{ url_for('main.equipment_replenish', line_id=e.line_id) }}">{{ csrf_field() }}<button class="small">從餘料撥補</button></form>
           {% elif e.shortfall %}<span class="tag bad">待更新</span>{% endif %}</td></tr>
     {% else %}<tr><td colspan="10" class="muted">尚未設定標準器材</td></tr>{% endfor %}
   </table>
@@ -37,7 +37,7 @@
 </div>
 {% endif %}
 
-{% if can('site', 'warehouse', 'office') %}
+{% if can('site', 'office') %}
 <div class="card">
   <h2>設定標準配置</h2>
   <form method="post" action="{{ url_for('main.classroom_standard', rid=room.id) }}" class="form-row">{{ csrf_field() }}

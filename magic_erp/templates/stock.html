@@ -1,12 +1,13 @@
 {% extends 'base.html' %}
-{% block title %}庫存{% endblock %}
+{% block title %}餘料{% endblock %}
 {% block content %}
-<h1>庫存</h1>
-<p class="hint">庫存＝所有異動加總（採購入庫、盤點調整、加工、出貨、撥補、報廢），所有站-堂與計畫共用。</p>
-{% if can('warehouse') %}
+<h1>餘料</h1>
+<p class="hint">餘料是倉庫裡剩下、可再利用的材料，常被取用去做其他事，數量僅供參考。採購需求預設<b>不會</b>自動扣除餘料；
+  要用餘料時，在「採購需求」逐項填「扣除餘料」，系統會記一筆「備料取用」。數量不準時請用「盤點」校正。</p>
+{% if can('office') %}
 <div class="card">
   <form method="post" class="form-row">{{ csrf_field() }}
-    <label>類型<select name="type"><option value="purchase">採購入庫</option><option value="return">退回入庫</option><option value="scrap">報廢</option></select></label>
+    <label>類型<select name="type"><option value="return">放回餘料（剩料／退回）</option><option value="scrap">報廢／取用</option></select></label>
     <label>材料<select name="material_id" class="search">{% for m in all_materials %}<option value="{{ m.id }}">{{ m.name }}（{{ m.unit }}）</option>{% endfor %}</select></label>
     <label>數量<input type="number" step="any" name="qty" required></label>
     <label>備註<input name="note" size="30" placeholder="廠商／單號／原因"></label>
@@ -18,10 +19,10 @@
 <div class="card">
   <form class="form-row no-print"><label>搜尋<input name="q" value="{{ q }}"></label><button class="secondary">搜尋</button></form>
   <table>
-    <tr><th>儲位</th><th>材料</th><th class="n">庫存</th></tr>
+    <tr><th>儲位</th><th>材料</th><th class="n">餘料</th></tr>
     {% for m in materials %}
     <tr><td>{{ m.location }}</td><td><a href="{{ url_for('main.material_edit', mid=m.id) }}">{{ m.name }}</a></td>
-      <td class="n {{ 'bad' if on_hand[m.id] < m.safety_stock }}">{{ on_hand[m.id]|fmt }} {{ m.unit }}</td></tr>
+      <td class="n">{{ on_hand[m.id]|fmt }} {{ m.unit }}</td></tr>
     {% endfor %}
   </table>
 </div>

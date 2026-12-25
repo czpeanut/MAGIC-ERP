@@ -37,6 +37,7 @@ def create_app(test_config=None):
     app.jinja_env.globals.update(
         CATEGORIES=services.CATEGORIES,
         CATEGORY_TAG=services.CATEGORY_TAG,
+        ROOM_CATEGORIES=services.ROOM_CATEGORIES,
         FIXED_CATEGORIES=services.FIXED_CATEGORIES,
         SEASONS=services.SEASONS,
         USAGE_LABELS=services.USAGE_LABELS,

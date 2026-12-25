@@ -1,0 +1,18 @@
+{% extends 'base.html' %}
+{% block title %}教室備料確認{% endblock %}
+{% block content %}
+<h1>教室備料確認</h1>
+<p class="hint">教室端器材（{{ ROOM_CATEGORIES|join('、') }}）由教室人員確認是否已備妥。只有回報「缺少」的數量才會列入採購需求與出貨。</p>
+<div class="card">
+  <table>
+    <tr><th>備料計畫</th><th>教室</th><th class="n">器材項目</th><th class="n">回報缺少</th><th>狀態</th><th></th></tr>
+    {% for r in rows %}
+    <tr><td>{{ r.plan.name }}</td><td>{{ r.classroom }}</td><td class="n">{{ r.rc['items']|length }}</td><td class="n">{{ r.short or '' }}</td>
+      <td>{% if r.rc.confirmed %}<span class="tag ok">已確認</span> <span class="muted">{{ r.rc.head.display_name or '' }} {{ r.rc.head.confirmed_at }}</span>
+          {% elif r.rc.head %}<span class="tag warn">需重新確認（{{ r.rc.pending|length }} 項有變動）</span>
+          {% else %}<span class="tag warn">待確認</span>{% endif %}</td>
+      <td><a class="btn small {{ '' if not r.rc.confirmed and can('site') else 'secondary' }}" href="{{ url_for('main.room_check_detail', pid=r.plan.id) }}">{{ '確認' if can('site') and not r.rc.confirmed else '查看' }}</a></td></tr>
+    {% else %}<tr><td colspan="6" class="muted">目前沒有需要教室確認器材的備料計畫</td></tr>{% endfor %}
+  </table>
+</div>
+{% endblock %}

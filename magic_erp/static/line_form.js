@@ -21,7 +21,7 @@
     list.innerHTML = items.map((m, i) =>
       `<div class="ac-item${i === active ? " active" : ""}" data-i="${i}">
          <b>${esc(m.name)}</b> <span class="muted">${esc(m.unit)}${m.via ? "・別名：" + esc(m.via) : ""}</span>
-         <span class="ac-meta">${m.lessons ? m.lessons + " 堂使用" : "未使用"}・庫存 ${num(m.on_hand)}</span></div>`).join("");
+         <span class="ac-meta">${m.lessons ? m.lessons + " 堂使用" : "未使用"}・餘料 ${num(m.on_hand)}</span></div>`).join("");
     list.hidden = false;
   }
   const search = debounce(async () => {
@@ -88,7 +88,7 @@
   function showInfo() {
     if (!profile) { info.hidden = true; return; }
     const cats = Object.entries(profile.categories);
-    let html = `單位 <b>${esc(profile.unit)}</b>・庫存 ${num(profile.on_hand)}`;
+    let html = `單位 <b>${esc(profile.unit)}</b>・餘料 ${num(profile.on_hand)}`;
     html += profile.lessons.length ? `・用於 ${profile.lessons.map(esc).join("、")}` : "・尚未用於其他站-堂";
     if (profile.typical) {
       const t = profile.typical;

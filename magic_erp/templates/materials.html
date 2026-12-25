@@ -10,7 +10,7 @@
   <p class="hint">進入材料頁面可用「合併」把兩筆合成一筆。</p>
 </div>
 {% endif %}
-{% if can('designer', 'warehouse') %}
+{% if can('designer') %}
 <details class="card"><summary>新增材料</summary>
   <form method="post" class="form-row" style="margin-top:8px">{{ csrf_field() }}
     <label>品名<input name="name" required></label><label>單位<input name="unit" value="個" size="4" required></label>
@@ -24,7 +24,7 @@
 <div class="card">
   <form class="form-row no-print"><label>搜尋<input name="q" value="{{ q }}"></label><button class="secondary">搜尋</button></form>
   <table>
-    <tr><th>料號</th><th>品名</th><th>單位</th><th>儲位</th><th class="n">使用站-堂</th><th>角色</th><th class="n">庫存</th><th class="n">安全存量</th></tr>
+    <tr><th>料號</th><th>品名</th><th>單位</th><th>儲位</th><th class="n">使用站-堂</th><th>角色</th><th class="n">餘料</th><th class="n">安全存量</th></tr>
     {% for m in rows %}
     <tr class="{{ 'muted' if not m.active }}"><td>{{ m.code }}</td><td><a href="{{ url_for('main.material_edit', mid=m.id) }}">{{ m.name }}</a></td><td>{{ m.unit }}</td><td>{{ m.location }}</td>
       <td class="n">{{ m.lesson_count }}</td>

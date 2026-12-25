@@ -1,56 +1,84 @@
 {% extends 'base.html' %}
 {% block title %}採購需求{% endblock %}
 {% block content %}
-<h1>採購／加工需求 <a class="btn secondary small" href="{{ url_for('main.purchase_orders') }}">採購單{% if open_pos %}（{{ open_pos }} 張待到貨）{% endif %}</a></h1>
-<div class="card no-print">
-  <form class="form-row">
-    <div><p class="hint" style="margin:0 0 4px">納入計算的備料計畫：</p>
-      <div class="checks">{% for p in all_plans %}<label><input type="checkbox" name="plan" value="{{ p.id }}" {{ 'checked' if p.id in chosen }}> {{ p.name }}</label>{% else %}<span class="muted">沒有進行中的計畫</span>{% endfor %}</div></div>
-    <label>顯示<select name="show"><option value="need">只顯示需處理</option><option value="all" {{ 'selected' if show == 'all' }}>全部</option></select></label>
-    <button class="secondary">計算</button>
-    <a class="btn secondary" href="{{ url_for('main.purchase', plan=chosen|list, show=show, format='csv') }}">匯出 CSV</a>
-  </form>
-  <p class="hint">建議數量＝出貨需求＋加工衍生＋安全存量 −（現有庫存＋加工中＋已訂購 − 已保留）。所有計畫共用庫存，原料也扣庫存；已下單未到貨的不會重複建議。</p>
+<h1>採購需求
+  {% if pid %}<a class="btn secondary small" href="{{ url_for('main.purchase_orders', plan=pid, status='all') }}">本計畫採購單{% if open_pos %}（{{ open_pos }} 張待到貨）{% endif %}</a>{% endif %}</h1>
+
+{% if not plans %}
+<div class="card"><p class="muted">沒有進行中的備料計畫。請先到「備料計畫」建立。</p></div>
+{% else %}
+<div class="steps no-print" style="margin-bottom:12px">
+  {% for p in plans %}<a href="{{ url_for('main.purchase', plan=p.id) }}" class="btn {{ '' if p.id == pid else 'secondary' }} small">{{ p.name }}{% if p.status == 'draft' %}（規劃中）{% endif %}</a>{% endfor %}
 </div>
-{% if errors %}<div class="card"><h2>無法計算的列</h2><ul class="err-list">{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>{% endif %}
-<form method="post" action="{{ url_for('main.purchase_orders') }}">{{ csrf_field() }}
+<p class="hint">每個備料計畫各自一張採購需求，不會混在一起。需要數量含「加工用」的原料，採購端照這張就能把加工料件備齊。
+  <b>預設不扣餘料</b>；要用倉庫剩料時，在「扣除餘料」填數量（會記一筆餘料取用），採購數量會跟著減少。</p>
+
+{% if req.errors %}<div class="card"><h2>請注意</h2><ul class="err-list">{% for e in req.errors %}<li>{{ e }}</li>{% endfor %}</ul>
+  {% if not req.room.confirmed and req.room.items %}<p><a href="{{ url_for('main.room_check_detail', pid=pid) }}">查看教室備料確認 →</a></p>{% endif %}</div>{% endif %}
+
+<form method="post">{{ csrf_field() }}<input type="hidden" name="plan" value="{{ pid }}">
 <div class="card">
-  <table>
-    <tr>{% if can('office', 'warehouse') %}<th class="no-print"><input type="checkbox" id="pick-all" title="全選需採購"></th>{% endif %}
-      <th>材料</th><th>廠商</th><th>站-堂</th><th class="n">出貨需求</th><th class="n">加工衍生</th><th class="n">現有庫存</th>
-      <th class="n">加工中</th><th class="n">已訂購</th><th class="n">已保留</th><th class="n">安全存量</th><th class="n">建議數量</th><th>建議動作</th>
-      {% if can('office', 'warehouse') %}<th class="n no-print">下單數量</th>{% endif %}</tr>
-    {% for r in rows %}
-    {% set buy = r.action in ('purchase', 'purchase_process') %}
-    <tr>{% if can('office', 'warehouse') %}<td class="no-print">{% if buy %}<input type="checkbox" name="pick" value="{{ r.material.id }}" class="pick">{% endif %}</td>{% endif %}
-      <td><a href="{{ url_for('main.material_edit', mid=r.material.id) }}">{{ r.material.name }}</a>
-        {% for c in r.categories %}<span class="tag {{ CATEGORY_TAG[c] }}">{{ c }}</span> {% endfor %}</td>
+  <h2>採購清單 <span class="tag">{{ req.purchase|length }} 項</span></h2>
+  <table id="buy">
+    <tr><th class="no-print"><input type="checkbox" id="pick-all" title="全選"></th>
+      <th>材料</th><th>廠商</th><th class="n">需要數量</th><th>用途</th><th class="n">餘料（參考）</th>
+      <th class="n">扣除餘料</th><th class="n">已下單</th><th class="n">採購數量</th></tr>
+    {% for r in req.purchase %}
+    <tr data-need="{{ r.qty }}" data-ordered="{{ r.ordered }}">
+      <td class="no-print"><input type="checkbox" name="pick" value="{{ r.material.id }}" class="pick" {{ 'checked' if r.to_buy > 0 and not r.ordered }}></td>
+      <td>{{ r.material.name }}{% if r.material.spec %} <span class="muted">{{ r.material.spec }}</span>{% endif %}
+        {% for c in r.categories %}<span class="tag {{ CATEGORY_TAG[c] }}">{{ c }}</span> {% endfor %}
+        {% if r.material.purchase_note %}<div class="muted">{{ r.material.purchase_note }}</div>{% endif %}</td>
       <td class="muted">{{ r.material.supplier }}</td>
-      <td class="muted">{{ r.lessons|join('、') }}</td>
-      <td class="n">{{ r.demand|fmt }}</td>
-      <td class="n">{{ r.derived|fmt }}{% if r.derived_from %}<div class="muted">{{ r.derived_from|join('、') }}</div>{% endif %}</td>
-      <td class="n">{{ r.on_hand|fmt }}</td><td class="n">{{ r.incoming|fmt }}</td><td class="n">{{ r.on_order|fmt }}</td>
-      <td class="n">{{ r.reserved|fmt }}</td><td class="n">{{ r.safety|fmt }}</td>
-      <td class="n {{ 'bad' if r.shortage }}">{{ r.shortage|fmt }} {{ r.material.unit }}</td>
-      <td>{% if r.action %}<span class="tag {{ 'warn' if r.action == 'process' else 'bad' }}">{{ action_labels[r.action] }}</span>
-            {% if r.recipe %}<div class="muted">{{ r.recipe.title }}</div>{% endif %}
-          {% else %}<span class="tag ok">足夠</span>{% endif %}</td>
-      {% if can('office', 'warehouse') %}<td class="n no-print">{% if buy %}<input type="number" step="any" name="qty_{{ r.material.id }}" value="{{ r.shortage|fmt }}" size="6">{% endif %}</td>{% endif %}
+      <td class="n">{{ r.need|fmt }} {{ r.material.unit }}</td>
+      <td>{% if r.direct %}<span class="muted">出貨 {{ r.direct|fmt }}</span>{% if r.lessons %} <span class="muted">（{{ r.lessons|join('、') }}）</span>{% endif %}<br>{% endif %}
+          {% for d in r.derived_from %}<span class="tag warn">加工用</span> {{ d.name }} {{ d.qty|fmt }}{{ '' if loop.last else '、' }}{% endfor %}</td>
+      <td class="n muted">{{ r.on_hand|fmt }}</td>
+      <td class="n"><input type="number" step="any" min="0" name="deduct_{{ r.material.id }}" value="{{ r.deduct|fmt if r.deduct else '' }}" placeholder="0" class="deduct"></td>
+      <td class="n">{{ r.ordered|fmt if r.ordered else '' }}</td>
+      <td class="n"><b class="to-buy">{{ r.to_buy|fmt }}</b> {{ r.material.unit }}</td>
     </tr>
-    {% else %}<tr><td colspan="14" class="muted">沒有需要處理的項目</td></tr>{% endfor %}
+    {% else %}<tr><td colspan="9" class="muted">沒有需要採購的項目</td></tr>{% endfor %}
   </table>
-  {% if rows and can('office', 'warehouse') %}
-  <div class="form-row no-print" style="margin-top:8px">
-    <label>採購單備註<input name="note" size="30"></label>
-    <button>勾選項目建立採購單（依廠商自動分張）</button>
-    <a href="{{ url_for('main.process') }}">依建議建立加工單 →</a>
+  {% if req.purchase %}
+  <div class="form-row no-print" style="margin-top:12px">
+    <button name="action" value="save" class="secondary">儲存扣除餘料</button>
+    <button name="action" value="export" class="secondary">匯出 Excel</button>
+    <label>採購單備註<input name="note" size="24"></label>
+    <button name="action" value="order">勾選項目建立採購單（依廠商分張）</button>
   </div>
-  <p class="hint no-print">材料的「廠商」在材料頁設定；未設定的會集中在「未指定廠商」那張。</p>
+  <p class="hint no-print">採購數量＝需要數量 − 扣除餘料 − 本計畫已下單。匯出與建立採購單前會先儲存你填的扣除數量。</p>
   {% endif %}
 </div>
+
+{% if req.process %}
+<div class="card">
+  <h2>加工需求 <span class="tag">{{ req.process|length }} 項</span></h2>
+  <table>
+    <tr><th>加工品</th><th>加工標題</th><th class="n">需要數量</th><th class="n">餘料（參考）</th><th class="n">扣除餘料</th>
+      <th class="n">應加工</th><th class="n">已開加工單</th><th class="n">已完成</th></tr>
+    {% for r in req.process %}
+    <tr><td>{{ r.material.name }}{% if r.recipe.self_input %} <span class="tag">採購＋分裝</span>{% endif %}</td>
+      <td>{{ r.recipe.title }}</td><td class="n">{{ r.need|fmt }} {{ r.material.unit }}</td><td class="n muted">{{ r.on_hand|fmt }}</td>
+      <td class="n">{% if r.recipe.self_input %}<span class="muted">見採購清單</span>{% else %}<input type="number" step="any" min="0" name="deduct_{{ r.material.id }}" value="{{ r.deduct|fmt if r.deduct else '' }}" placeholder="0">{% endif %}</td>
+      <td class="n">{{ r.qty|fmt }}</td><td class="n">{{ r.created|fmt if r.created else '' }}</td>
+      <td class="n">{% if r.finished + 0.000001 >= r.qty %}<span class="tag ok">完成</span>{% else %}{{ r.finished|fmt }}{% endif %}</td></tr>
+    {% endfor %}
+  </table>
+  <p class="hint">加工品的扣除餘料會一併減少原料需要量（儲存後重新計算）。<a href="{{ url_for('main.process', plan=pid) }}">到加工頁建立加工單 →</a></p>
+</div>
+{% endif %}
 </form>
+{% endif %}
 {% endblock %}
 {% block scripts %}<script>
 document.getElementById("pick-all")?.addEventListener("change", (e) =>
   document.querySelectorAll(".pick").forEach((c) => (c.checked = e.target.checked)));
+// 即時試算採購數量（儲存後以伺服器計算為準）
+document.querySelectorAll("#buy .deduct").forEach((input) => input.addEventListener("input", () => {
+  const tr = input.closest("tr");
+  const need = parseFloat(tr.dataset.need) || 0, ordered = parseFloat(tr.dataset.ordered) || 0;
+  const left = Math.max(0, Math.ceil(need - (parseFloat(input.value) || 0) - ordered - 1e-9));
+  tr.querySelector(".to-buy").textContent = left;
+}));
 </script>{% endblock %}

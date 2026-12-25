@@ -8,9 +8,9 @@
   <table>
     <tr><th>站-堂</th><th>上課日期</th>
       <th>採購到貨<div class="muted">前 {{ plan.purchase_lead }} 天</div></th><th>加工完成<div class="muted">前 {{ plan.process_lead }} 天</div></th>
-      <th>出貨<div class="muted">前 {{ plan.ship_lead }} 天</div></th><th>三點收貨</th><th>出貨單</th><th></th></tr>
+      <th>出貨<div class="muted">前 {{ plan.ship_lead }} 天</div></th><th>教室簽收</th><th>出貨單</th><th></th></tr>
     {% for l in schedule %}
-    <tr><td><a href="{{ url_for('main.lesson_detail', lid=l.id) }}">{{ l.code }}</a> {{ l.title }}</td>
+    <tr><td>{% if can('designer') %}<a href="{{ url_for('main.lesson_detail', lid=l.id) }}">{{ l.code }}</a>{% else %}{{ l.code }}{% endif %} {{ l.title }}</td>
       <td>{% if can('office') %}<input type="date" name="class_date_{{ l.id }}" value="{{ l.class_date or '' }}">{% else %}{{ l.class_date or '' }}{% endif %}</td>
       {% for st in l.steps %}
       <td class="{{ 'bad' if st.overdue else ('warn-text' if st.soon else '') }}">
@@ -23,10 +23,13 @@
   </table>
   {% if schedule and can('office') %}<p><button class="secondary">儲存上課日期</button></p>{% endif %}
   </form>
-  {% if can('office', 'warehouse') and schedule|selectattr('shipment_id', 'none')|list %}
+  {% if plan.status != 'closed' and can('office') and schedule|selectattr('shipment_id', 'none')|list %}
   <form method="post" action="{{ url_for('main.plan_ship_all', pid=plan.id) }}" class="inline">{{ csrf_field() }}<button class="small">產生所有未產生的出貨單</button></form>
   {% endif %}
-  <p><a href="{{ url_for('main.purchase', plan=plan.id) }}">此計畫的採購／加工需求 →</a></p>
+  {% if plan.status != 'closed' %}
+  <p><a href="{{ url_for('main.purchase', plan=plan.id) }}">此計畫的採購需求 →</a>　<a href="{{ url_for('main.process', plan=plan.id) }}">加工 →</a>
+    {% if room.items %}　教室備料確認：<a href="{{ url_for('main.room_check_detail', pid=plan.id) }}">{% if room.confirmed %}<span class="tag ok">已確認</span>{% else %}<span class="tag warn">待教室確認（{{ room.pending|length }} 項）</span>{% endif %}</a>{% endif %}</p>
+  {% else %}<p class="hint">此計畫已結案，未出貨的出貨單已移除，不再產生出貨單或採購需求。</p>{% endif %}
 </div>
 
 {% if preview %}
@@ -50,7 +53,7 @@
     <label>計畫狀態<select name="status">{% for k, v in PLAN_STATUS.items() %}<option value="{{ k }}" {{ 'selected' if plan.status == k }}>{{ v }}</option>{% endfor %}</select></label>
     <button class="secondary">更新狀態</button>
   </form>
-  <p class="hint">「規劃中」與「執行中」的計畫都會納入採購需求；結案後不再計算。</p>
+  <p class="hint">「規劃中」與「執行中」的計畫都有採購需求；改為「已結案」時，未出貨的出貨單與未完成的加工單會一併移除。</p>
   <hr>
   <h2>複製為新計畫（例如下一季）</h2>
   <form method="post" action="{{ url_for('main.plan_copy', pid=plan.id) }}" class="form-row">{{ csrf_field() }}

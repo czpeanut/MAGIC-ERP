@@ -74,7 +74,7 @@ def dashboard():
 # 匯入 ---------------------------------------------------------------------
 
 @bp.route("/import", methods=["GET", "POST"])
-@roles_required("designer", "office")
+@roles_required("designer")
 def import_excel():
     conn = get_db()
     if request.method == "GET":
@@ -120,11 +120,11 @@ def _material_values(form):
 
 
 @bp.route("/materials", methods=["GET", "POST"])
-@login_required
+@roles_required("designer", "office")
 def materials():
     conn = get_db()
     if request.method == "POST":
-        require("designer", "warehouse")
+        require("designer")
         v = _material_values(request.form)
         if conn.execute("SELECT 1 FROM materials WHERE name = ?", (v["name"],)).fetchone():
             raise BusinessError(f"材料「{v['name']}」已存在")
@@ -151,12 +151,12 @@ def materials():
 
 
 @bp.route("/materials/<int:mid>", methods=["GET", "POST"])
-@login_required
+@roles_required("designer", "office")
 def material_edit(mid):
     conn = get_db()
     m = one("SELECT * FROM materials WHERE id = ?", mid)
     if request.method == "POST":
-        require("designer", "warehouse")
+        require("designer")
         v = _material_values(request.form)
         clash = conn.execute("SELECT 1 FROM materials WHERE name = ? AND id != ?", (v["name"], mid)).fetchone()
         if clash:
@@ -190,7 +190,7 @@ def material_edit(mid):
 
 
 @bp.route("/materials/<int:mid>/merge", methods=["POST"])
-@roles_required("designer", "warehouse")
+@roles_required("designer")
 def material_merge(mid):
     src, target = svc.merge_material(get_db(), mid, int(request.form["target_id"]))
     return done(f"已將「{src['name']}」合併到「{target['name']}」，之後匯入「{src['name']}」會自動對應", "main.material_edit",
@@ -198,7 +198,7 @@ def material_merge(mid):
 
 
 @bp.route("/materials/alias", methods=["POST"])
-@roles_required("designer", "office", "warehouse")
+@roles_required("designer")
 def material_alias():
     """設定別名；若該名稱已是一筆材料（例如剛匯入建立的），則直接合併。"""
     conn = get_db()
@@ -215,7 +215,7 @@ def material_alias():
 
 
 @bp.route("/materials/<int:mid>/unit", methods=["POST"])
-@roles_required("designer", "office", "warehouse")
+@roles_required("designer")
 def material_unit(mid):
     conn = get_db()
     m = one("SELECT * FROM materials WHERE id = ?", mid)
@@ -227,14 +227,14 @@ def material_unit(mid):
 
 
 @bp.route("/materials/<int:mid>/alias/<int:aid>/delete", methods=["POST"])
-@roles_required("designer", "office", "warehouse")
+@roles_required("designer")
 def material_alias_delete(mid, aid):
     get_db().execute("DELETE FROM material_aliases WHERE id = ? AND material_id = ?", (aid, mid))
     return done("已刪除別名", "main.material_edit", mid=mid)
 
 
 @bp.route("/materials/<int:mid>/unit/<int:uid>/delete", methods=["POST"])
-@roles_required("designer", "office", "warehouse")
+@roles_required("designer")
 def material_unit_delete(mid, uid):
     get_db().execute("DELETE FROM material_units WHERE id = ? AND material_id = ?", (uid, mid))
     return done("已刪除單位換算", "main.material_edit", mid=mid)
@@ -314,7 +314,7 @@ def api_recipe_quick():
 # 站-堂 / 總表 -------------------------------------------------------------
 
 @bp.route("/lessons", methods=["GET", "POST"])
-@login_required
+@roles_required("designer")
 def lessons():
     conn = get_db()
     if request.method == "POST":
@@ -339,7 +339,7 @@ LINE_NUM = ("group_size", "per_group", "per_class", "extra")
 
 
 @bp.route("/lessons/<int:lid>", methods=["GET", "POST"])
-@login_required
+@roles_required("designer")
 def lesson_detail(lid):
     conn = get_db()
     lesson = one("SELECT * FROM lessons WHERE id = ?", lid)
@@ -441,7 +441,7 @@ EXPORT_HEADER = ["實驗名稱", "材料項目", "材料分類", "幾人一組",
 
 
 @bp.route("/lessons/<int:lid>/export")
-@login_required
+@roles_required("designer")
 def lesson_export(lid):
     """匯出為「總表 ver.2」版面（可再匯入）。"""
     conn = get_db()
@@ -477,7 +477,7 @@ def lesson_export(lid):
 
 
 @bp.route("/lessons/<int:lid>/prep")
-@login_required
+@roles_required("site", "designer", "office")
 def lesson_prep(lid):
     """教室現場_備料表。"""
     lesson = one("SELECT * FROM lessons WHERE id = ?", lid)
@@ -491,7 +491,7 @@ def lesson_prep(lid):
 # 加工配方 -----------------------------------------------------------------
 
 @bp.route("/recipes")
-@login_required
+@roles_required("designer")
 def recipes():
     conn = get_db()
     rows = conn.execute(
@@ -517,7 +517,7 @@ def recipe_create():
 
 
 @bp.route("/recipes/<int:rid>", methods=["GET", "POST"])
-@login_required
+@roles_required("designer")
 def recipe_detail(rid):
     conn = get_db()
     rc = one("SELECT rc.*, m.name, m.unit FROM recipes rc JOIN materials m ON m.id = rc.product_id WHERE rc.id = ?", rid)
@@ -579,7 +579,7 @@ def _plan_values(form):
 
 
 @bp.route("/plans", methods=["GET", "POST"])
-@login_required
+@roles_required("office")
 def plans():
     conn = get_db()
     if request.method == "POST":
@@ -622,11 +622,11 @@ def plan_copy(pid):
 
 
 @bp.route("/plans/<int:pid>/shipments", methods=["POST"])
-@roles_required("office", "warehouse")
+@roles_required("office")
 def plan_ship_all(pid):
     """一次產生計畫內所有尚未產生出貨單的站-堂（依上課日期先後）。"""
     conn = get_db()
-    one("SELECT id FROM plans WHERE id = ?", pid)
+    _require_open_plan(pid)
     created, skipped = 0, []
     for l in conn.execute(
         """SELECT l.id, l.code FROM plan_lessons pl JOIN lessons l ON l.id = pl.lesson_id WHERE pl.plan_id = ?
@@ -643,7 +643,7 @@ def plan_ship_all(pid):
 
 
 @bp.route("/plans/<int:pid>", methods=["GET", "POST"])
-@login_required
+@roles_required("office")
 def plan_detail(pid):
     conn = get_db()
     plan = one("SELECT * FROM plans WHERE id = ?", pid)
@@ -653,6 +653,9 @@ def plan_detail(pid):
             status = request.form["status"]
             if status not in svc.PLAN_STATUS:
                 abort(400)
+            if status == "closed":
+                svc.close_plan(conn, pid)
+                return done("計畫已結案：未出貨的出貨單與未完成的加工單已一併移除", "main.plan_detail", pid=pid)
             conn.execute("UPDATE plans SET status = ? WHERE id = ?", (status, pid))
             return done(f"計畫狀態改為「{svc.PLAN_STATUS[status]}」", "main.plan_detail", pid=pid)
         if request.form.get("action") == "dates":
@@ -687,16 +690,21 @@ def plan_detail(pid):
         rows, errors = svc.lesson_demand(conn, plan, lid)
         preview = {"lesson": one("SELECT * FROM lessons WHERE id = ?", lid), "rows": rows, "errors": errors}
     return render_template("plan_detail.html", plan=plan, plan_lessons=lessons, preview=preview,
-                           schedule=svc.plan_schedule(conn, plan), today=svc.today(),
+                           schedule=svc.plan_schedule(conn, plan), today=svc.today(), room=svc.room_check(conn, plan),
                            selected=set(svc.plan_categories(plan)), **_plan_form_context(conn))
 
 
-# 出貨單（二點+三點）--------------------------------------------------------
+# 出貨單（行政清點出貨 → 教室簽收）--------------------------------------------
+
+def _require_open_plan(pid):
+    if one("SELECT status FROM plans WHERE id = ?", pid)["status"] == "closed":
+        raise BusinessError("已結案的備料計畫不能再產生出貨單")
 
 @bp.route("/plans/<int:pid>/lessons/<int:lid>/shipment", methods=["POST"])
-@roles_required("office", "warehouse")
+@roles_required("office")
 def shipment_create(pid, lid):
     one("SELECT 1 FROM plan_lessons WHERE plan_id = ? AND lesson_id = ?", pid, lid)
+    _require_open_plan(pid)
     sid = svc.create_shipment(get_db(), pid, lid, g.user["id"])
     return done("已產生出貨單", "main.shipment_detail", sid=sid)
 
@@ -706,11 +714,10 @@ def _shipment_context(sid):
     s = one(
         """SELECT s.*, p.name AS plan_name, p.year, p.season, p.class_count, p.total_students, p.teacher_count,
                   p.room_count, p.categories, l.code, c.name AS classroom,
-                  u1.display_name AS shipper, u2.display_name AS receiver, u3.display_name AS approver
+                  p.status AS plan_status, u1.display_name AS shipper, u2.display_name AS receiver
            FROM shipments s JOIN plans p ON p.id = s.plan_id JOIN lessons l ON l.id = s.lesson_id
            LEFT JOIN classrooms c ON c.id = p.classroom_id
-           LEFT JOIN users u1 ON u1.id = s.shipped_by LEFT JOIN users u2 ON u2.id = s.received_by
-           LEFT JOIN users u3 ON u3.id = s.approved_by WHERE s.id = ?""",
+           LEFT JOIN users u1 ON u1.id = s.shipped_by LEFT JOIN users u2 ON u2.id = s.received_by WHERE s.id = ?""",
         sid,
     )
     lines = conn.execute(
@@ -718,55 +725,54 @@ def _shipment_context(sid):
            WHERE sl.shipment_id = ? ORDER BY sl.category, m.location, m.name""",
         (sid,),
     ).fetchall()
-    return {"s": s, "lines": lines, "on_hand": svc.stock_on_hand(conn)}
+    if s["status"] == "draft" and not can("office"):
+        abort(403)
+    return {"s": s, "lines": lines}
 
 
 @bp.route("/shipments")
-@login_required
+@roles_required("office", "site")
 def shipments():
     rows = get_db().execute(
         """SELECT s.*, p.name AS plan_name, l.code, c.name AS classroom,
                   (SELECT COUNT(*) FROM shipment_lines sl WHERE sl.shipment_id = s.id) AS line_count
            FROM shipments s JOIN plans p ON p.id = s.plan_id JOIN lessons l ON l.id = s.lesson_id
            LEFT JOIN classrooms c ON c.id = p.classroom_id
+           WHERE p.status != 'closed'""" + ("" if can("office") else " AND s.status != 'draft'") + """
            ORDER BY s.status = 'received', s.id DESC LIMIT 200"""
     ).fetchall()
     return render_template("shipments.html", rows=rows)
 
 
 @bp.route("/shipments/<int:sid>")
-@login_required
+@roles_required("office", "site")
 def shipment_detail(sid):
     return render_template("shipment_detail.html", **_shipment_context(sid))
 
 
 @bp.route("/shipments/<int:sid>/print")
-@login_required
+@roles_required("office", "site")
 def shipment_print(sid):
     return render_template("shipment_print.html", **_shipment_context(sid))
 
 
 @bp.route("/shipments/<int:sid>/<action>", methods=["POST"])
-@login_required
+@roles_required("office", "site")
 def shipment_action(sid, action):
     conn = get_db()
     s = one("SELECT * FROM shipments WHERE id = ?", sid)
     if action == "ship":
-        require("warehouse")
+        require("office")
         packed = {int(k[7:]): num(v) for k, v in request.form.items() if k.startswith("packed_") and v.strip()}
         svc.ship_shipment(conn, sid, packed, g.user["id"])
-        msg = "二點清點完成，已出貨並扣除庫存"
+        msg = "清點完成，已出貨"
     elif action == "receive":
         require("site")
         ids = [int(k[9:]) for k in request.form if k.startswith("received_")]
         svc.receive_shipment(conn, sid, ids, g.user["id"])
-        msg = "三點清點確認完成"
-    elif action == "approve":
-        require()
-        svc.approve_shipment(conn, sid, g.user["id"])
-        msg = "已主管簽核"
+        msg = "已簽收"
     elif action == "regenerate":
-        require("office", "warehouse")
+        require("office")
         if s["status"] != "draft":
             raise BusinessError("已出貨的出貨單不能重新計算")
         svc.create_shipment(conn, s["plan_id"], s["lesson_id"], g.user["id"])
@@ -778,64 +784,103 @@ def shipment_action(sid, action):
 
 # 採購 / 加工需求 ------------------------------------------------------------
 
-ACTION_LABELS = {"purchase": "採購", "process": "加工", "purchase_process": "採購＋分裝", "": "足夠"}
+def _open_plans(conn):
+    return conn.execute("SELECT * FROM plans WHERE status != 'closed' ORDER BY status = 'draft', id DESC").fetchall()
 
 
-@bp.route("/purchase")
-@login_required
+def _chosen_plan(conn, plans_):
+    pid = request.values.get("plan", type=int)
+    if pid and any(p["id"] == pid for p in plans_):
+        return pid
+    return plans_[0]["id"] if plans_ else None
+
+
+def _purchase_xlsx(req):
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "採購需求"
+    ws.append([f"採購需求：{req['plan']['name']}", "", "", "", svc.today()])
+    ws.append([])
+    ws.append(["材料", "規格", "單位", "廠商", "需要數量", "其中加工用", "加工成", "扣除餘料", "已下單", "採購數量", "站-堂", "採購備註"])
+    for r in req["purchase"]:
+        m = r["material"]
+        ws.append([m["name"], m["spec"], m["unit"], m["supplier"], r["need"], r["derived"] or None,
+                   "、".join(f"{d['name']}×{svc.fmt(d['qty'])}" for d in r["derived_from"]), r["deduct"] or None,
+                   r["ordered"] or None, r["to_buy"], "、".join(r["lessons"]), m["purchase_note"]])
+    if req["process"]:
+        ws2 = wb.create_sheet("加工需求")
+        ws2.append(["加工品", "加工標題", "加工方法", "需要數量", "扣除餘料", "應加工", "已開加工單", "站-堂"])
+        for r in req["process"]:
+            ws2.append([r["material"]["name"], r["recipe"]["title"], r["recipe"]["method"], r["need"], r["deduct"] or None,
+                        r["qty"], r["created"] or None, "、".join(r["lessons"])])
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return send_file(buf, as_attachment=True, download_name=f"採購需求_{req['plan']['name']}_{svc.today()}.xlsx")
+
+
+@bp.route("/purchase", methods=["GET", "POST"])
+@roles_required("office")
 def purchase():
     conn = get_db()
-    all_plans = conn.execute("SELECT * FROM plans WHERE status != 'closed' ORDER BY id DESC").fetchall()
-    chosen = [int(x) for x in request.args.getlist("plan")] or [p["id"] for p in all_plans]
-    rows, errors = svc.purchase_report(conn, chosen)
-    show = request.args.get("show", "need")
-    if show == "need":
-        rows = [r for r in rows if r["action"]]
-    if request.args.get("format") == "csv":
-        return csv_response(
-            "purchase.csv",
-            ["材料", "單位", "分類", "站-堂", "出貨需求", "加工衍生需求", "衍生自", "現有庫存", "加工中", "已保留",
-             "安全存量", "建議數量", "建議動作", "配方", "採購備註"],
-            [[r["material"]["name"], r["material"]["unit"], "、".join(r["categories"]), "、".join(r["lessons"]),
-              *(svc.fmt(r[k]) for k in ("demand", "derived")), "、".join(r["derived_from"]),
-              *(svc.fmt(r[k]) for k in ("on_hand", "incoming", "reserved", "safety", "shortage")),
-              ACTION_LABELS[r["action"]], r["recipe"]["title"] if r["recipe"] else "", r["material"]["purchase_note"]]
-             for r in rows],
-        )
-    return render_template("purchase.html", rows=rows, errors=errors, all_plans=all_plans, chosen=set(chosen),
-                           show=show, action_labels=ACTION_LABELS,
-                           open_pos=conn.execute("SELECT COUNT(*) FROM purchase_orders WHERE status = 'ordered'").fetchone()[0])
+    plans_ = _open_plans(conn)
+    pid = _chosen_plan(conn, plans_)
+    if pid is None:
+        return render_template("purchase.html", plans=plans_, req=None, pid=None)
+    if request.method == "POST":
+        values = {int(k[7:]): num(v) for k, v in request.form.items() if k.startswith("deduct_")}
+        svc.set_plan_deductions(conn, pid, values, g.user["id"])
+        action = request.form.get("action")
+        if action == "order":
+            req = svc.plan_requirements(conn, pid)
+            picked = {int(x) for x in request.form.getlist("pick")}
+            items = {r["material"]["id"]: r["to_buy"] for r in req["purchase"] if r["material"]["id"] in picked and r["to_buy"] > 0}
+            ids = svc.create_purchase_orders(conn, items, g.user["id"], request.form.get("note", "").strip(), pid)
+            conn.commit()
+            flash(f"已建立 {len(ids)} 張採購單（依廠商分張）", "ok")
+            return redirect(url_for("main.purchase_orders", plan=pid))
+        conn.commit()
+        if action == "export":
+            return _purchase_xlsx(svc.plan_requirements(conn, pid))
+        flash("已儲存扣除餘料", "ok")
+        return redirect(url_for("main.purchase", plan=pid))
+    req = svc.plan_requirements(conn, pid)
+    if request.args.get("format") == "xlsx":
+        return _purchase_xlsx(req)
+    return render_template("purchase.html", plans=plans_, req=req, pid=pid,
+                           open_pos=conn.execute("SELECT COUNT(*) FROM purchase_orders WHERE status = 'ordered' AND plan_id = ?",
+                                                 (pid,)).fetchone()[0])
 
 
-@bp.route("/purchase-orders", methods=["GET", "POST"])
-@login_required
+@bp.route("/purchase-orders")
+@roles_required("office")
 def purchase_orders():
     conn = get_db()
-    if request.method == "POST":
-        require("office", "warehouse")
-        items = {}
-        for key in request.form.getlist("pick"):
-            qty = num(request.form.get(f"qty_{key}"))
-            if qty > 0:
-                items[int(key)] = qty
-        ids = svc.create_purchase_orders(conn, items, g.user["id"], request.form.get("note", "").strip())
-        conn.commit()
-        flash(f"已建立 {len(ids)} 張採購單（依廠商分張）", "ok")
-        return redirect(url_for("main.purchase_orders", status="ordered"))
     status = request.args.get("status", "ordered")
-    sql = """SELECT po.*, u.display_name, COUNT(pol.id) AS line_count,
+    plan_id = request.args.get("plan", type=int)
+    sql = """SELECT po.*, u.display_name, p.name AS plan_name, COUNT(pol.id) AS line_count,
                     SUM(pol.received_qty >= pol.qty - 1e-9) AS done_count
-             FROM purchase_orders po LEFT JOIN users u ON u.id = po.created_by
-             LEFT JOIN purchase_order_lines pol ON pol.po_id = po.id"""
-    sql += " WHERE po.status = ?" if status != "all" else ""
-    sql += " GROUP BY po.id ORDER BY po.id DESC"
-    rows = conn.execute(sql, (status,) if status != "all" else ()).fetchall()
-    return render_template("purchase_orders.html", rows=rows, status=status)
+             FROM purchase_orders po LEFT JOIN users u ON u.id = po.created_by LEFT JOIN plans p ON p.id = po.plan_id
+             LEFT JOIN purchase_order_lines pol ON pol.po_id = po.id WHERE 1 = 1"""
+    params = []
+    if status != "all":
+        sql += " AND po.status = ?"
+        params.append(status)
+    if plan_id:
+        sql += " AND po.plan_id = ?"
+        params.append(plan_id)
+    rows = conn.execute(sql + " GROUP BY po.id ORDER BY po.plan_id DESC, po.id DESC", params).fetchall()
+    groups = {}
+    for r in rows:
+        groups.setdefault((r["plan_id"], r["plan_name"] or "未指定計畫"), []).append(r)
+    return render_template("purchase_orders.html", groups=groups, status=status, plan_id=plan_id,
+                           plans=conn.execute("SELECT id, name FROM plans ORDER BY id DESC").fetchall())
 
 
 def _po(conn, po_id):
-    po = one("""SELECT po.*, u.display_name AS creator, r.display_name AS receiver FROM purchase_orders po
-                LEFT JOIN users u ON u.id = po.created_by LEFT JOIN users r ON r.id = po.received_by
+    po = one("""SELECT po.*, u.display_name AS creator, r.display_name AS receiver, p.name AS plan_name
+                FROM purchase_orders po LEFT JOIN users u ON u.id = po.created_by
+                LEFT JOIN users r ON r.id = po.received_by LEFT JOIN plans p ON p.id = po.plan_id
                 WHERE po.id = ?""", po_id)
     lines = conn.execute(
         """SELECT pol.*, m.name, m.unit, m.spec, m.purchase_note FROM purchase_order_lines pol
@@ -844,17 +889,17 @@ def _po(conn, po_id):
 
 
 @bp.route("/purchase-orders/<int:po_id>", methods=["GET", "POST"])
-@login_required
+@roles_required("office")
 def purchase_order_detail(po_id):
     conn = get_db()
     po, lines = _po(conn, po_id)
     if request.method == "POST":
-        require("warehouse", "office")
+        require("office")
         action = request.form.get("action")
         if action == "receive":
             received = {int(k[4:]): num(v) for k, v in request.form.items() if k.startswith("rcv_") and v.strip()}
             complete = svc.receive_purchase_order(conn, po_id, received, g.user["id"])
-            return done("已入庫" + ("，採購單已全部到貨" if complete else "（部分到貨）"), "main.purchase_order_detail", po_id=po_id)
+            return done("已登記到貨" + ("，採購單已全部到貨" if complete else "（部分到貨）"), "main.purchase_order_detail", po_id=po_id)
         if action == "cancel" and po["status"] == "ordered":
             conn.execute("UPDATE purchase_orders SET status = 'cancelled' WHERE id = ?", (po_id,))
             return done("已取消採購單", "main.purchase_order_detail", po_id=po_id)
@@ -882,7 +927,7 @@ def purchase_order_detail(po_id):
 # 資料健檢 ----------------------------------------------------------------
 
 @bp.route("/health")
-@login_required
+@roles_required("designer")
 def health():
     return render_template("health.html", checks=svc.health_checks(get_db()))
 
@@ -890,65 +935,79 @@ def health():
 # 加工單（二點_加工表）------------------------------------------------------
 
 @bp.route("/process", methods=["GET", "POST"])
-@login_required
+@roles_required("office")
 def process():
     conn = get_db()
+    plans_ = _open_plans(conn)
     if request.method == "POST":
-        require("warehouse")
+        pid = request.form.get("plan", type=int)
+        if pid:
+            _require_open_plan(pid)
         created = 0
         for key, value in request.form.items():
             if key.startswith("qty_") and value.strip() and num(value) > 0:
-                svc.create_process_order(conn, int(key[4:]), num(value), request.form.get("due_date", ""), g.user["id"])
+                svc.create_process_order(conn, int(key[4:]), num(value), request.form.get("due_date", ""), g.user["id"],
+                                         plan_id=pid)
                 created += 1
         if not created:
             raise BusinessError("請至少填一個加工數量")
-        return done(f"已建立 {created} 張加工單", "main.process")
+        return done(f"已建立 {created} 張加工單", "main.process", plan=pid)
     status = request.args.get("status", "open")
     sql = """SELECT po.*, rc.title, rc.method, rc.self_input, m.name, m.unit, u.display_name AS confirmer
              FROM process_orders po JOIN recipes rc ON rc.id = po.recipe_id JOIN materials m ON m.id = rc.product_id
              LEFT JOIN users u ON u.id = po.confirmed_by"""
     if status == "open":
         sql += " WHERE po.status != 'done'"
-    rows = conn.execute(sql + " ORDER BY po.status = 'done', po.due_date, po.id").fetchall()
-    inputs = {r["recipe_id"]: svc.recipe_inputs(conn, r["recipe_id"]) for r in rows}
-    suggestions = [r for r in svc.purchase_report(conn)[0] if r["action"] in ("process", "purchase_process")]
-    return render_template("process.html", rows=rows, inputs=inputs, status=status, suggestions=suggestions)
+    orders = conn.execute(sql + " ORDER BY po.status = 'done', po.due_date = '', po.due_date, po.id").fetchall()
+    by_plan = {}
+    for o in orders:
+        by_plan.setdefault(o["plan_id"], []).append(o)
+    sections = []
+    for p in plans_:
+        req = svc.plan_requirements(conn, p["id"])
+        suggestions = [r for r in req["process"] if r["to_create"] > 0]
+        if suggestions or by_plan.get(p["id"]):
+            sections.append({"plan": p, "suggestions": suggestions, "orders": by_plan.pop(p["id"], [])})
+    others = [o for rows in by_plan.values() for o in rows]  # 已結案計畫或舊版未指定計畫的加工單
+    inputs = {o["recipe_id"]: svc.recipe_inputs(conn, o["recipe_id"]) for o in orders}
+    return render_template("process.html", sections=sections, others=others, inputs=inputs, status=status,
+                           focus=request.args.get("plan", type=int))
 
 
-@bp.route("/process/<int:oid>/<action>", methods=["POST"])
-@roles_required("warehouse")
-def process_action(oid, action):
-    conn = get_db()
-    if action == "start":
-        svc.start_process(conn, oid, g.user["id"])
-    elif action == "finish":
-        svc.finish_process(conn, oid, num(request.form.get("good_qty")))
-    elif action == "confirm":
-        svc.confirm_process(conn, oid, g.user["id"])
-    else:
-        abort(404)
-    return done("加工單已更新", "main.process")
+@bp.route("/process/complete", methods=["POST"])
+@roles_required("office")
+def process_complete():
+    # 單筆「完成」按鈕優先；否則完成所有勾選項目
+    ids = [request.form["one"]] if request.form.get("one") else request.form.getlist("order")
+    n = svc.complete_process(get_db(), ids, g.user["id"])
+    return done(f"已完成 {n} 張加工單", "main.process", plan=request.form.get("plan", type=int))
+
+
+@bp.route("/process/<int:oid>/reopen", methods=["POST"])
+@roles_required("office")
+def process_reopen(oid):
+    svc.reopen_process(get_db(), oid)
+    return done("已改回待加工", "main.process")
 
 
 # 庫存 / 盤點 ---------------------------------------------------------------
 
 @bp.route("/stock", methods=["GET", "POST"])
-@login_required
+@roles_required("office")
 def stock():
     conn = get_db()
     if request.method == "POST":
-        require("warehouse")
+        require("office")
         mid, qty = int(request.form["material_id"]), num(request.form.get("qty"))
         if qty <= 0:
             raise BusinessError("數量必須大於 0")
-        move_type = request.form.get("type", "purchase")
-        if move_type not in ("purchase", "scrap", "return"):
+        move_type = request.form.get("type", "return")
+        if move_type not in ("scrap", "return"):
             abort(400)
         if move_type == "scrap":
-            svc.require_stock(conn, {mid: qty})
             qty = -qty
         svc.record_move(conn, mid, qty, move_type, note=request.form.get("note", ""), user_id=g.user["id"])
-        return done("已登錄庫存異動", "main.stock")
+        return done("已登錄餘料異動", "main.stock")
     q = request.args.get("q", "").strip()
     sql, params = "SELECT * FROM materials WHERE active = 1", []
     if q:
@@ -965,11 +1024,11 @@ def stock():
 
 
 @bp.route("/stocktakes", methods=["GET", "POST"])
-@login_required
+@roles_required("office")
 def stocktakes():
     conn = get_db()
     if request.method == "POST":
-        require("warehouse")
+        require("office")
         material_ids = None
         if request.form.get("plan_id"):
             lesson_ids = [r[0] for r in conn.execute("SELECT lesson_id FROM plan_lessons WHERE plan_id = ?",
@@ -989,12 +1048,12 @@ def stocktakes():
 
 
 @bp.route("/stocktakes/<int:sid>", methods=["GET", "POST"])
-@login_required
+@roles_required("office")
 def stocktake_detail(sid):
     conn = get_db()
     st = one("SELECT * FROM stocktakes WHERE id = ?", sid)
     if request.method == "POST":
-        require("warehouse")
+        require("office")
         if st["status"] != "draft":
             raise BusinessError("此盤點單已過帳")
         for line in conn.execute("SELECT id FROM stocktake_lines WHERE stocktake_id = ?", (sid,)).fetchall():
@@ -1002,7 +1061,7 @@ def stocktake_detail(sid):
                          (opt_num(request.form.get(f"count_{line['id']}")), line["id"]))
         if request.form.get("action") == "post":
             svc.post_stocktake(conn, sid, g.user["id"])
-            return done("盤點已過帳，差異已調整入庫存", "main.stocktake_detail", sid=sid)
+            return done("盤點已過帳，差異已調整入餘料", "main.stocktake_detail", sid=sid)
         return done("已暫存盤點數量", "main.stocktake_detail", sid=sid)
     lines = conn.execute(
         """SELECT l.*, m.name, m.unit, m.location FROM stocktake_lines l JOIN materials m ON m.id = l.material_id
@@ -1015,7 +1074,7 @@ def stocktake_detail(sid):
 # 教室 / 共用器材 -------------------------------------------------------------
 
 @bp.route("/classrooms", methods=["GET", "POST"])
-@login_required
+@roles_required("site", "office")
 def classrooms():
     conn = get_db()
     if request.method == "POST":
@@ -1037,7 +1096,7 @@ def classrooms():
 
 
 @bp.route("/classrooms/<int:rid>")
-@login_required
+@roles_required("site", "office")
 def classroom_detail(rid):
     conn = get_db()
     room = one("SELECT * FROM classrooms WHERE id = ?", rid)
@@ -1057,7 +1116,7 @@ def classroom_detail(rid):
 
 
 @bp.route("/classrooms/<int:rid>/standard", methods=["POST"])
-@roles_required("site", "warehouse", "office")
+@roles_required("site", "office")
 def classroom_standard(rid):
     one("SELECT id FROM classrooms WHERE id = ?", rid)
     conn = get_db()
@@ -1091,12 +1150,65 @@ def classroom_check(rid):
 
 
 @bp.route("/equipment/replenish/<int:line_id>", methods=["POST"])
-@roles_required("warehouse")
+@roles_required("office")
 def equipment_replenish(line_id):
     svc.replenish_equipment(get_db(), line_id, g.user["id"])
     get_db().commit()
     flash("已從倉庫撥補", "ok")
     return redirect(request.referrer or url_for("main.classrooms"))
+
+
+# 教室備料確認 ---------------------------------------------------------------
+
+@bp.route("/room-checks")
+@roles_required("site", "office")
+def room_checks():
+    conn = get_db()
+    rows = []
+    for p in _open_plans(conn):
+        rc = svc.room_check(conn, p)
+        if rc["items"]:
+            room = conn.execute("SELECT name FROM classrooms WHERE id = ?", (p["classroom_id"],)).fetchone() if p["classroom_id"] else None
+            rows.append({"plan": p, "classroom": room["name"] if room else "", "rc": rc,
+                         "short": sum(1 for i in rc["items"] if i["line"] is not None and i["line"]["short_qty"] > 0)})
+    return render_template("room_checks.html", rows=rows)
+
+
+@bp.route("/room-checks/<int:pid>", methods=["GET", "POST"])
+@roles_required("site", "office")
+def room_check_detail(pid):
+    conn = get_db()
+    plan = one("SELECT * FROM plans WHERE id = ?", pid)
+    if request.method == "POST":
+        require("site")
+        if plan["status"] == "closed":
+            raise BusinessError("備料計畫已結案")
+        ready, shorts, notes = set(), {}, {}
+        for item in svc.room_needs(conn, plan):
+            key = (item["material_id"], item["category"])
+            tag = f"{item['material_id']}_{svc.ROOM_CATEGORIES.index(item['category'])}"
+            if request.form.get(f"ready_{tag}"):
+                ready.add(key)
+            shorts[key] = opt_num(request.form.get(f"short_{tag}"))
+            notes[key] = request.form.get(f"note_{tag}", "").strip()
+        svc.save_room_check(conn, plan, ready, shorts, notes, g.user["id"])
+        return done("已送出教室備料確認，缺少的器材會列入採購與出貨", "main.room_check_detail", pid=pid)
+    room = conn.execute("SELECT name FROM classrooms WHERE id = ?", (plan["classroom_id"],)).fetchone() if plan["classroom_id"] else None
+    return render_template("room_check.html", plan=plan, rc=svc.room_check(conn, plan), classroom=room["name"] if room else "")
+
+
+# 教室備料表（教室端）-----------------------------------------------------------
+
+@bp.route("/prep")
+@roles_required("site", "designer", "office")
+def prep_index():
+    conn = get_db()
+    rows = []
+    for p in _open_plans(conn):
+        for l in svc.plan_lessons(conn, p["id"]):
+            rows.append({"plan": p, "lesson": l})
+    return render_template("prep_index.html", rows=rows,
+                           lessons=conn.execute("SELECT * FROM lessons ORDER BY code").fetchall())
 
 
 # 使用者 -------------------------------------------------------------------

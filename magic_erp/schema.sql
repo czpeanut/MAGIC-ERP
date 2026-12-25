@@ -4,7 +4,7 @@
 --   總表 ver.2           → materials / lessons / bom_lines / recipes / recipe_inputs
 --   教室備料資訊         → plans / plan_lessons
 --   一點_庫存表          → stocktakes / stocktake_lines（庫存改由 stock_moves 自動累計）
---   採購_材料暨數量列表  → 由 services.purchase_report() 即時計算
+--   採購_材料暨數量列表  → 由 services.plan_requirements() 依備料計畫即時計算
 --   二點_加工表          → process_orders
 --   二點+三點_出貨單     → shipments / shipment_lines
 --   教室現場_備料表      → 由 services.prep_sheet() 即時計算
@@ -181,6 +181,7 @@ CREATE TABLE IF NOT EXISTS process_orders (
     qty          REAL NOT NULL,
     due_date     TEXT NOT NULL DEFAULT '',
     status       TEXT NOT NULL DEFAULT 'todo' CHECK (status IN ('todo','doing','review','done')),
+    plan_id      INTEGER REFERENCES plans(id),
     good_qty     REAL,
     created_by   INTEGER REFERENCES users(id),
     confirmed_by INTEGER REFERENCES users(id),
@@ -276,6 +277,7 @@ CREATE TABLE IF NOT EXISTS material_units (
 CREATE TABLE IF NOT EXISTS purchase_orders (
     id          INTEGER PRIMARY KEY,
     supplier    TEXT NOT NULL DEFAULT '',
+    plan_id     INTEGER REFERENCES plans(id),
     status      TEXT NOT NULL DEFAULT 'ordered' CHECK (status IN ('ordered','received','cancelled')),
     note        TEXT NOT NULL DEFAULT '',
     created_by  INTEGER REFERENCES users(id),
@@ -290,4 +292,30 @@ CREATE TABLE IF NOT EXISTS purchase_order_lines (
     qty          REAL NOT NULL CHECK (qty > 0),
     received_qty REAL NOT NULL DEFAULT 0,
     UNIQUE (po_id, material_id)
+);
+
+-- 採購需求「扣除餘料」：每個備料計畫自行填寫要從餘料取用多少（預設 0，不自動扣庫存）
+CREATE TABLE IF NOT EXISTS plan_deductions (
+    plan_id     INTEGER NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
+    material_id INTEGER NOT NULL REFERENCES materials(id),
+    qty         REAL NOT NULL DEFAULT 0,
+    PRIMARY KEY (plan_id, material_id)
+);
+
+-- 教室備料確認：教室類器材由教室人員勾選是否已備妥，缺少的數量才列入採購與出貨
+CREATE TABLE IF NOT EXISTS room_checks (
+    plan_id      INTEGER PRIMARY KEY REFERENCES plans(id) ON DELETE CASCADE,
+    confirmed_by INTEGER REFERENCES users(id),
+    confirmed_at TEXT,
+    note         TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS room_check_lines (
+    plan_id     INTEGER NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
+    material_id INTEGER NOT NULL REFERENCES materials(id),
+    category    TEXT NOT NULL,
+    need_qty    REAL NOT NULL,
+    ready       INTEGER NOT NULL DEFAULT 0,
+    short_qty   REAL NOT NULL DEFAULT 0,
+    note        TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (plan_id, material_id, category)
 );

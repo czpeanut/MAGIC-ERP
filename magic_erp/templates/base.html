@@ -20,15 +20,20 @@
   <div class="main">
     <div class="brand">MAGIC<span>ERP</span></div>
     <nav>
+      {# (endpoint, 名稱, 可使用的角色；管理員全部可用) #}
       {% set nav = [
-        ('main.dashboard', '首頁'), ('main.import_excel', '匯入'), ('main.lessons', '總表'), ('main.recipes', '加工配方'),
-        ('main.materials', '材料'), ('main.plans', '備料計畫'), ('main.purchase', '採購需求'), ('main.process', '加工'),
-        ('main.shipments', '出貨'), ('main.stock', '庫存'), ('main.stocktakes', '盤點'), ('main.classrooms', '教室器材')] %}
+        ('main.dashboard', '首頁', ()),
+        ('main.lessons', '總表', ('designer',)), ('main.recipes', '加工配方', ('designer',)),
+        ('main.materials', '材料', ('designer',)), ('main.import_excel', '匯入', ('designer',)),
+        ('main.plans', '備料計畫', ('office',)), ('main.purchase', '採購需求', ('office',)),
+        ('main.process', '加工', ('office',)), ('main.shipments', '出貨', ('office', 'site')),
+        ('main.stocktakes', '盤點', ('office',)), ('main.stock', '餘料', ('office',)),
+        ('main.room_checks', '教室備料確認', ('site', 'office')), ('main.prep_index', '教室備料表', ('site',)),
+        ('main.classrooms', '教室器材', ('site', 'office')), ('main.users', '帳號', ('__admin__',))] %}
       {% set ns = namespace(i=0) %}
-      {% for ep, label in nav %}{% if ep != 'main.import_excel' or can('designer', 'office') %}{% set ns.i = ns.i + 1 %}
+      {% for ep, label, roles in nav %}{% if not roles or can(*roles) %}{% set ns.i = ns.i + 1 %}
         <a href="{{ url_for(ep) }}" class="{{ 'active' if request.endpoint == ep }}"><span class="no">{{ '%02d' % ns.i }}</span>{{ label }}</a>
       {% endif %}{% endfor %}
-      {% if g.user.role == 'admin' %}<a href="{{ url_for('main.users') }}" class="{{ 'active' if request.endpoint == 'main.users' }}"><span class="no">{{ '%02d' % (ns.i + 1) }}</span>帳號</a>{% endif %}
     </nav>
   </div>
 </header>
