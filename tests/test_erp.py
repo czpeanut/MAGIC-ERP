@@ -533,3 +533,110 @@ def test_material_alias_endpoint_merges(app):
         assert not conn.execute("SELECT 1 FROM materials WHERE id = ?", (dup,)).fetchone()
         assert svc.find_material(conn, "量杯 500ml")["id"] == target
     assert client.get(f"/materials/{target}").status_code == 200
+
+
+# 第二批：資料健檢、時程、複製計畫、採購單 ---------------------------------
+
+def test_health_checks(conn):
+    titles = {c["title"]: c for c in svc.health_checks(conn)}
+    assert "實驗名稱只寫「禮物」" in titles                       # 範例 1-1 的「禮物」
+    conn.execute("UPDATE bom_lines SET group_size = 0, per_class = 0 WHERE id = (SELECT MIN(id) FROM bom_lines)")
+    conn.execute("INSERT INTO recipes (product_id, title) VALUES (?, '空配方')", (mid(conn, "滴管"),))
+    svc.get_or_create_material(conn, "滴_管", "支")
+    svc.get_or_create_material(conn, "鐵片（已鑽孔）", "片")
+    titles = {c["title"]: c for c in svc.health_checks(conn)}
+    assert titles["無法計算數量的總表列"]["severity"] == "error"
+    assert titles["加工配方沒有原料"]["items"][0]["title"] == "空配方"
+    assert any("滴管" in i["name"] for i in titles["疑似同物異名"]["items"])
+    assert titles["加工品名稱但沒有配方"]["items"][0]["name"] == "鐵片（已鑽孔）"
+    assert "同一材料被填成不同分類" not in titles                  # 範例資料每種材料只有一種分類
+
+
+def test_plan_schedule_and_tasks(conn):
+    p = plan(conn)
+    l1, l2 = lid(conn, "1-1"), lid(conn, "1-2")
+    soon = svc.days_from_today(10)
+    conn.execute("UPDATE plan_lessons SET class_date = ? WHERE lesson_id = ?", (soon, l1))
+    conn.execute("UPDATE plan_lessons SET class_date = ? WHERE lesson_id = ?", (svc.days_from_today(60), l2))
+    sched = {s["code"]: s for s in svc.plan_schedule(conn, p)}
+    steps = {st["key"]: st for st in sched["1-1"]["steps"]}
+    assert steps["purchase"]["date"] == svc.days_from_today(-4) and steps["purchase"]["overdue"]
+    assert "待採購" in steps["purchase"]["detail"] and not steps["ship"]["done"]
+    assert steps["ship"]["date"] == svc.days_from_today(7) and steps["ship"]["soon"]
+    tasks = svc.upcoming_tasks(conn)
+    assert tasks and {t["code"] for t in tasks} == {"1-1"} and tasks[0]["overdue"]
+    # 出貨後里程碑完成
+    for name in ("紙杯_7oz", "橡皮筋_18#", "彩色貼紙（已裁切）", "剪刀", "火箭示範組", "彈力球", "學習單_1-1"):
+        svc.record_move(conn, mid(conn, name), 1000, "purchase")
+    sid = svc.create_shipment(conn, p["id"], l1)
+    svc.ship_shipment(conn, sid)
+    steps = {st["key"]: st for st in {s["code"]: s for s in svc.plan_schedule(conn, p)}["1-1"]["steps"]}
+    assert steps["purchase"]["done"] and steps["ship"]["done"] and not steps["receive"]["done"]
+
+
+def test_copy_plan(conn):
+    p = plan(conn)
+    conn.execute("UPDATE plan_lessons SET class_date = '2027-03-01' WHERE plan_id = ?", (p["id"],))
+    new = svc.copy_plan(conn, p["id"], "2027 夏令營", 2027, "夏令營", 120)
+    np = conn.execute("SELECT * FROM plans WHERE id = ?", (new,)).fetchone()
+    assert np["season"] == "夏令營" and np["status"] == "draft" and np["total_students"] == p["total_students"]
+    dates = {r["class_date"] for r in conn.execute("SELECT class_date FROM plan_lessons WHERE plan_id = ?", (new,))}
+    assert dates == {"2027-06-29"}
+    new2 = svc.copy_plan(conn, p["id"], "不帶日期")
+    assert {r[0] for r in conn.execute("SELECT class_date FROM plan_lessons WHERE plan_id = ?", (new2,))} == {None}
+
+
+def test_purchase_orders(conn):
+    conn.execute("UPDATE materials SET supplier = '文具行' WHERE name IN ('彈力球', '紙杯_7oz')")
+    before = report_map(conn)
+    assert before["彈力球"]["shortage"] == 116
+    ids = svc.create_purchase_orders(conn, {mid(conn, "彈力球"): 116, mid(conn, "紙杯_7oz"): 67, mid(conn, "學習單_1-1"): 78})
+    assert len(ids) == 2                                                      # 文具行 ＋ 未指定廠商
+    after = report_map(conn)
+    assert after["彈力球"]["on_order"] == 116 and after["彈力球"]["shortage"] == 0   # 不會重複建議
+    po = conn.execute("SELECT * FROM purchase_orders WHERE supplier = '文具行'").fetchone()
+    lines = {r["material_id"]: r for r in conn.execute("SELECT * FROM purchase_order_lines WHERE po_id = ?", (po["id"],))}
+    assert svc.receive_purchase_order(conn, po["id"], {lines[mid(conn, "彈力球")]["id"]: 100}) is False   # 部分到貨
+    assert svc.stock_on_hand(conn, mid(conn, "彈力球")) == 140
+    assert report_map(conn)["彈力球"]["on_order"] == 16
+    assert svc.receive_purchase_order(conn, po["id"], {lines[mid(conn, "彈力球")]["id"]: 16,
+                                                     lines[mid(conn, "紙杯_7oz")]["id"]: 67}) is True
+    assert conn.execute("SELECT status FROM purchase_orders WHERE id = ?", (po["id"],)).fetchone()[0] == "received"
+    with pytest.raises(svc.BusinessError):
+        svc.receive_purchase_order(conn, po["id"], {lines[mid(conn, "彈力球")]["id"]: 1})
+    with pytest.raises(svc.BusinessError):
+        svc.create_purchase_orders(conn, {})
+
+
+def test_batch2_pages(app):
+    client = app.test_client()
+    login(client, "office")
+    with app.app_context():
+        conn = get_db()
+        pid, l1 = plan(conn)["id"], lid(conn, "1-1")
+        conn.execute("UPDATE materials SET supplier = '文具行' WHERE name = '彈力球'")
+        conn.commit()
+    assert "資料健檢" in client.get("/health").get_data(as_text=True)
+    client.post(f"/plans/{pid}", data={"action": "dates", f"class_date_{l1}": svc.days_from_today(5)})
+    page = client.get(f"/plans/{pid}").get_data(as_text=True)
+    assert "逾期" in page and "採購到貨" in page
+    assert "本週待辦" in client.get("/").get_data(as_text=True)
+    assert client.post(f"/plans/{pid}", data={"action": "dates", f"class_date_{l1}": "2027-13-40"}).status_code == 302
+    resp = client.post(f"/plans/{pid}/copy", data={"name": "下一季", "year": "2027", "season": "秋季班", "shift_days": "7"})
+    new_pid = int(resp.headers["Location"].rstrip("/").split("/")[-1])
+    assert "下一季" in client.get(f"/plans/{new_pid}").get_data(as_text=True)
+    client.post(f"/plans/{pid}/shipments")
+    with app.app_context():
+        assert get_db().execute("SELECT COUNT(*) FROM shipments WHERE plan_id = ?", (pid,)).fetchone()[0] == 2
+        ball = mid(get_db(), "彈力球")
+    assert "建立採購單" in client.get("/purchase").get_data(as_text=True)
+    client.post("/purchase-orders", data={"pick": [str(ball)], f"qty_{ball}": "50"})
+    with app.app_context():
+        po_id, line_id = get_db().execute("SELECT po_id, id FROM purchase_order_lines").fetchone()
+    assert "文具行" in client.get(f"/purchase-orders/{po_id}").get_data(as_text=True)
+    assert client.get(f"/purchase-orders/{po_id}?format=xlsx").status_code == 200
+    login(client, "warehouse")
+    client.post(f"/purchase-orders/{po_id}", data={"action": "receive", f"rcv_{line_id}": "50"})
+    with app.app_context():
+        assert svc.stock_on_hand(get_db(), ball) == 90
+    assert client.get("/purchase-orders?status=all").status_code == 200

@@ -24,4 +24,10 @@
   <label><input type="checkbox" name="reuse_fixed" value="1" {{ 'checked' if not plan or plan.reuse_fixed }}>
     教室類與課程_非耗材留在教室跨堂沿用（計畫內取各堂最大量，後續堂次只補差額；不勾＝與 Excel 相同每堂各算）</label>
 </div>
+<div class="form-row" style="margin-top:8px">
+  <span class="hint">時程：上課日前</span>
+  <label>採購到貨<input type="number" name="purchase_lead" value="{{ plan.purchase_lead if plan else 14 }}" size="3" min="0"> 天</label>
+  <label>加工完成<input type="number" name="process_lead" value="{{ plan.process_lead if plan else 7 }}" size="3" min="0"> 天</label>
+  <label>出貨<input type="number" name="ship_lead" value="{{ plan.ship_lead if plan else 3 }}" size="3" min="0"> 天</label>
+</div>
 <div class="form-row" style="margin-top:8px"><label>備註<input name="note" value="{{ plan.note if plan }}" size="60"></label></div>

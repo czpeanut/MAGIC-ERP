@@ -40,7 +40,8 @@ CREATE TABLE IF NOT EXISTS materials (
     location      TEXT NOT NULL DEFAULT '',
     purchase_note TEXT NOT NULL DEFAULT '',
     note          TEXT NOT NULL DEFAULT '',
-    active        INTEGER NOT NULL DEFAULT 1
+    active        INTEGER NOT NULL DEFAULT 1,
+    supplier      TEXT NOT NULL DEFAULT ''
 );
 
 -- 站-堂（課號），例如 3-1
@@ -121,6 +122,10 @@ CREATE TABLE IF NOT EXISTS plans (
     -- 1：教室類與課程_非耗材留在教室跨堂沿用，計畫內取各堂最大量、後續堂次只補差額
     -- 0：與 Excel 相同，每堂各自計算出貨量
     reuse_fixed    INTEGER NOT NULL DEFAULT 1,
+    -- 時程：上課日前幾天要完成採購到貨／加工／出貨
+    purchase_lead  INTEGER NOT NULL DEFAULT 14,
+    process_lead   INTEGER NOT NULL DEFAULT 7,
+    ship_lead      INTEGER NOT NULL DEFAULT 3,
     status         TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','active','closed')),
     note           TEXT NOT NULL DEFAULT '',
     created_by     INTEGER REFERENCES users(id),
@@ -130,6 +135,7 @@ CREATE TABLE IF NOT EXISTS plans (
 CREATE TABLE IF NOT EXISTS plan_lessons (
     plan_id   INTEGER NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
     lesson_id INTEGER NOT NULL REFERENCES lessons(id),
+    class_date TEXT,  -- 上課日期（第一天）
     PRIMARY KEY (plan_id, lesson_id)
 );
 
@@ -264,4 +270,24 @@ CREATE TABLE IF NOT EXISTS material_units (
     unit        TEXT NOT NULL,
     factor      REAL NOT NULL CHECK (factor > 0),
     UNIQUE (material_id, unit)
+);
+
+-- 採購單：依廠商分張；下單後計入「已訂購」，到貨入庫後完成
+CREATE TABLE IF NOT EXISTS purchase_orders (
+    id          INTEGER PRIMARY KEY,
+    supplier    TEXT NOT NULL DEFAULT '',
+    status      TEXT NOT NULL DEFAULT 'ordered' CHECK (status IN ('ordered','received','cancelled')),
+    note        TEXT NOT NULL DEFAULT '',
+    created_by  INTEGER REFERENCES users(id),
+    created_at  TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    received_by INTEGER REFERENCES users(id),
+    received_at TEXT
+);
+CREATE TABLE IF NOT EXISTS purchase_order_lines (
+    id           INTEGER PRIMARY KEY,
+    po_id        INTEGER NOT NULL REFERENCES purchase_orders(id) ON DELETE CASCADE,
+    material_id  INTEGER NOT NULL REFERENCES materials(id),
+    qty          REAL NOT NULL CHECK (qty > 0),
+    received_qty REAL NOT NULL DEFAULT 0,
+    UNIQUE (po_id, material_id)
 );

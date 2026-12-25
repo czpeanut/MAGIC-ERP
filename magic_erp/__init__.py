@@ -44,6 +44,7 @@ def create_app(test_config=None):
         PLAN_STATUS=services.PLAN_STATUS,
         SHIPMENT_STATUS=services.SHIPMENT_STATUS,
         PROCESS_STATUS=services.PROCESS_STATUS,
+        PO_STATUS=services.PO_STATUS,
         ROLE_LABELS=services.ROLE_LABELS,
         extra_unit=services.extra_unit,
     )

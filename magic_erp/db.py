@@ -4,7 +4,18 @@ from pathlib import Path
 from flask import current_app, g
 
 SCHEMA = Path(__file__).with_name("schema.sql")
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
+
+
+# 舊資料庫升級時補上的欄位（新資料庫由 schema.sql 直接建立）
+ADDED_COLUMNS = [
+    ("users", "active", "INTEGER NOT NULL DEFAULT 1"),                # v3
+    ("materials", "supplier", "TEXT NOT NULL DEFAULT ''"),            # v4
+    ("plans", "purchase_lead", "INTEGER NOT NULL DEFAULT 14"),
+    ("plans", "process_lead", "INTEGER NOT NULL DEFAULT 7"),
+    ("plans", "ship_lead", "INTEGER NOT NULL DEFAULT 3"),
+    ("plan_lessons", "class_date", "TEXT"),
+]
 
 
 def connect(path):
@@ -34,8 +45,10 @@ def init_schema(conn):
             "資料庫為舊版結構（第一版試作），與目前版本不相容。"
             "請刪除或改名資料庫檔案後重新啟動，再用「匯入 Excel」重新建立資料。"
         )
-    if has_tables and version == 2:  # v2 → v3：帳號停用欄位
-        conn.execute("ALTER TABLE users ADD COLUMN active INTEGER NOT NULL DEFAULT 1")
+    if has_tables:
+        for table, column, ddl in ADDED_COLUMNS:
+            if not any(r[1] == column for r in conn.execute(f"PRAGMA table_info({table})")):
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
     conn.executescript(SCHEMA.read_text(encoding="utf-8"))
     conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     conn.commit()

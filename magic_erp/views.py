@@ -103,7 +103,11 @@ def import_excel():
 
 # 材料主檔 -----------------------------------------------------------------
 
-MATERIAL_FIELDS = ("name", "unit", "spec", "location", "purchase_note", "note")
+MATERIAL_FIELDS = ("name", "unit", "spec", "location", "supplier", "purchase_note", "note")
+
+
+def _suppliers(conn):
+    return [r[0] for r in conn.execute("SELECT DISTINCT supplier FROM materials WHERE supplier != '' ORDER BY supplier")]
 
 
 def _material_values(form):
@@ -142,7 +146,8 @@ def materials():
     for m in rows:
         groups.setdefault(svc.normalize_name(m["name"]), []).append(m["name"])
     similar = [names for names in groups.values() if len(names) > 1]
-    return render_template("materials.html", rows=rows, on_hand=svc.stock_on_hand(conn), q=q, similar=similar)
+    return render_template("materials.html", rows=rows, on_hand=svc.stock_on_hand(conn), q=q, similar=similar,
+                           suppliers=_suppliers(conn))
 
 
 @bp.route("/materials/<int:mid>", methods=["GET", "POST"])
@@ -177,7 +182,7 @@ def material_edit(mid):
     ).fetchall()
     others = conn.execute("SELECT id, code, name, unit FROM materials WHERE id != ? ORDER BY name", (mid,)).fetchall()
     return render_template(
-        "material_edit.html", m=m, used_in=used_in, as_product=as_product, as_raw=as_raw, moves=moves,
+        "material_edit.html", m=m, suppliers=_suppliers(conn), used_in=used_in, as_product=as_product, as_raw=as_raw, moves=moves,
         aliases=conn.execute("SELECT * FROM material_aliases WHERE material_id = ? ORDER BY alias", (mid,)).fetchall(),
         units=conn.execute("SELECT * FROM material_units WHERE material_id = ? ORDER BY unit", (mid,)).fetchall(),
         others=others, similar=svc.similar_materials(conn, m["name"], mid), on_hand=svc.stock_on_hand(conn, mid),
@@ -562,6 +567,10 @@ def _plan_values(form):
          "categories": ",".join(c for c in form.getlist("categories") if c in svc.CATEGORIES),
          "reuse_fixed": 1 if form.get("reuse_fixed") == "1" else 0}
     v.update({k: num(form.get(k)) for k in PLAN_NUM})
+    for k, default in (("purchase_lead", 14), ("process_lead", 7), ("ship_lead", 3)):
+        v[k] = int(num(form.get(k))) if form.get(k, "").strip() else default
+        if v[k] < 0:
+            raise BusinessError("提前天數不可為負數")
     if v["season"] and v["season"] not in svc.SEASONS:
         raise BusinessError("開設季度錯誤")
     if v["room_count"] <= 0:
@@ -598,6 +607,41 @@ def _plan_form_context(conn):
     }
 
 
+@bp.route("/plans/<int:pid>/copy", methods=["POST"])
+@roles_required("office")
+def plan_copy(pid):
+    f = request.form
+    name = f.get("name", "").strip()
+    if not name:
+        raise BusinessError("請輸入新計畫名稱")
+    if f.get("season") and f["season"] not in svc.SEASONS:
+        raise BusinessError("開設季度錯誤")
+    shift = int(num(f.get("shift_days"))) if f.get("shift_days", "").strip() else None
+    new_id = svc.copy_plan(get_db(), pid, name, int(num(f.get("year"))) or None, f.get("season") or None, shift, g.user["id"])
+    return done("已複製計畫，請確認參數與上課日期", "main.plan_detail", pid=new_id)
+
+
+@bp.route("/plans/<int:pid>/shipments", methods=["POST"])
+@roles_required("office", "warehouse")
+def plan_ship_all(pid):
+    """一次產生計畫內所有尚未產生出貨單的站-堂（依上課日期先後）。"""
+    conn = get_db()
+    one("SELECT id FROM plans WHERE id = ?", pid)
+    created, skipped = 0, []
+    for l in conn.execute(
+        """SELECT l.id, l.code FROM plan_lessons pl JOIN lessons l ON l.id = pl.lesson_id WHERE pl.plan_id = ?
+           AND NOT EXISTS (SELECT 1 FROM shipments s WHERE s.plan_id = pl.plan_id AND s.lesson_id = l.id)
+           ORDER BY pl.class_date IS NULL, pl.class_date, l.code""", (pid,)).fetchall():
+        try:
+            svc.create_shipment(conn, pid, l["id"], g.user["id"])
+            created += 1
+        except BusinessError as exc:
+            skipped.append(f"{l['code']}（{exc}）")
+    if skipped:
+        flash("未產生：" + "；".join(skipped), "error")
+    return done(f"已產生 {created} 張出貨單草稿", "main.plan_detail", pid=pid)
+
+
 @bp.route("/plans/<int:pid>", methods=["GET", "POST"])
 @login_required
 def plan_detail(pid):
@@ -611,6 +655,18 @@ def plan_detail(pid):
                 abort(400)
             conn.execute("UPDATE plans SET status = ? WHERE id = ?", (status, pid))
             return done(f"計畫狀態改為「{svc.PLAN_STATUS[status]}」", "main.plan_detail", pid=pid)
+        if request.form.get("action") == "dates":
+            for key, value in request.form.items():
+                if key.startswith("class_date_"):
+                    value = value.strip() or None
+                    if value:
+                        try:
+                            date.fromisoformat(value)
+                        except ValueError:
+                            raise BusinessError(f"日期格式錯誤：{value}")
+                    conn.execute("UPDATE plan_lessons SET class_date = ? WHERE plan_id = ? AND lesson_id = ?",
+                                 (value, pid, int(key[len("class_date_"):])))
+            return done("已更新上課日期", "main.plan_detail", pid=pid)
         v = _plan_values(request.form)
         conn.execute(f"UPDATE plans SET {', '.join(f'{k} = ?' for k in v)} WHERE id = ?", [*v.values(), pid])
         wanted = {int(x) for x in request.form.getlist("lesson_ids")}
@@ -631,6 +687,7 @@ def plan_detail(pid):
         rows, errors = svc.lesson_demand(conn, plan, lid)
         preview = {"lesson": one("SELECT * FROM lessons WHERE id = ?", lid), "rows": rows, "errors": errors}
     return render_template("plan_detail.html", plan=plan, plan_lessons=lessons, preview=preview,
+                           schedule=svc.plan_schedule(conn, plan), today=svc.today(),
                            selected=set(svc.plan_categories(plan)), **_plan_form_context(conn))
 
 
@@ -746,7 +803,88 @@ def purchase():
              for r in rows],
         )
     return render_template("purchase.html", rows=rows, errors=errors, all_plans=all_plans, chosen=set(chosen),
-                           show=show, action_labels=ACTION_LABELS)
+                           show=show, action_labels=ACTION_LABELS,
+                           open_pos=conn.execute("SELECT COUNT(*) FROM purchase_orders WHERE status = 'ordered'").fetchone()[0])
+
+
+@bp.route("/purchase-orders", methods=["GET", "POST"])
+@login_required
+def purchase_orders():
+    conn = get_db()
+    if request.method == "POST":
+        require("office", "warehouse")
+        items = {}
+        for key in request.form.getlist("pick"):
+            qty = num(request.form.get(f"qty_{key}"))
+            if qty > 0:
+                items[int(key)] = qty
+        ids = svc.create_purchase_orders(conn, items, g.user["id"], request.form.get("note", "").strip())
+        conn.commit()
+        flash(f"已建立 {len(ids)} 張採購單（依廠商分張）", "ok")
+        return redirect(url_for("main.purchase_orders", status="ordered"))
+    status = request.args.get("status", "ordered")
+    sql = """SELECT po.*, u.display_name, COUNT(pol.id) AS line_count,
+                    SUM(pol.received_qty >= pol.qty - 1e-9) AS done_count
+             FROM purchase_orders po LEFT JOIN users u ON u.id = po.created_by
+             LEFT JOIN purchase_order_lines pol ON pol.po_id = po.id"""
+    sql += " WHERE po.status = ?" if status != "all" else ""
+    sql += " GROUP BY po.id ORDER BY po.id DESC"
+    rows = conn.execute(sql, (status,) if status != "all" else ()).fetchall()
+    return render_template("purchase_orders.html", rows=rows, status=status)
+
+
+def _po(conn, po_id):
+    po = one("""SELECT po.*, u.display_name AS creator, r.display_name AS receiver FROM purchase_orders po
+                LEFT JOIN users u ON u.id = po.created_by LEFT JOIN users r ON r.id = po.received_by
+                WHERE po.id = ?""", po_id)
+    lines = conn.execute(
+        """SELECT pol.*, m.name, m.unit, m.spec, m.purchase_note FROM purchase_order_lines pol
+           JOIN materials m ON m.id = pol.material_id WHERE pol.po_id = ? ORDER BY m.name""", (po_id,)).fetchall()
+    return po, lines
+
+
+@bp.route("/purchase-orders/<int:po_id>", methods=["GET", "POST"])
+@login_required
+def purchase_order_detail(po_id):
+    conn = get_db()
+    po, lines = _po(conn, po_id)
+    if request.method == "POST":
+        require("warehouse", "office")
+        action = request.form.get("action")
+        if action == "receive":
+            received = {int(k[4:]): num(v) for k, v in request.form.items() if k.startswith("rcv_") and v.strip()}
+            complete = svc.receive_purchase_order(conn, po_id, received, g.user["id"])
+            return done("已入庫" + ("，採購單已全部到貨" if complete else "（部分到貨）"), "main.purchase_order_detail", po_id=po_id)
+        if action == "cancel" and po["status"] == "ordered":
+            conn.execute("UPDATE purchase_orders SET status = 'cancelled' WHERE id = ?", (po_id,))
+            return done("已取消採購單", "main.purchase_order_detail", po_id=po_id)
+        if action == "close" and po["status"] == "ordered":
+            conn.execute("UPDATE purchase_orders SET status = 'received', received_by = ?, received_at = datetime('now','localtime')"
+                         " WHERE id = ?", (g.user["id"], po_id))
+            return done("已結案（未到貨的數量不再計入已訂購）", "main.purchase_order_detail", po_id=po_id)
+        abort(400)
+    if request.args.get("format") == "xlsx":
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "採購單"
+        ws.append([f"採購單 #{po['id']}", po["supplier"] or "未指定廠商", po["created_at"]])
+        ws.append([])
+        ws.append(["品名", "規格", "數量", "單位", "採購備註"])
+        for l in lines:
+            ws.append([l["name"], l["spec"], l["qty"], l["unit"], l["purchase_note"]])
+        buf = io.BytesIO()
+        wb.save(buf)
+        buf.seek(0)
+        return send_file(buf, as_attachment=True, download_name=f"採購單_{po['id']}_{po['supplier'] or '未指定廠商'}.xlsx")
+    return render_template("purchase_order.html", po=po, lines=lines, print_mode=bool(request.args.get("print")))
+
+
+# 資料健檢 ----------------------------------------------------------------
+
+@bp.route("/health")
+@login_required
+def health():
+    return render_template("health.html", checks=svc.health_checks(get_db()))
 
 
 # 加工單（二點_加工表）------------------------------------------------------

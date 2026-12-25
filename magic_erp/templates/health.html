@@ -1,0 +1,29 @@
+{% extends 'base.html' %}
+{% block title %}資料健檢{% endblock %}
+{% block content %}
+<h1>資料健檢</h1>
+<p class="hint">自動檢查總表與材料主檔中會造成算錯、漏算或重複的資料。紅色會直接影響數量，請優先處理。</p>
+{% set sev = {'error': ('bad', '需修正'), 'warn': ('warn', '請確認'), 'info': ('', '建議')} %}
+{% for c in checks %}
+<div class="card">
+  <h2><span class="tag {{ sev[c.severity][0] }}">{{ sev[c.severity][1] }}</span> {{ c.title }} <span class="tag">{{ c['items']|length }}</span></h2>
+  {% if c.hint %}<p class="hint">{{ c.hint }}</p>{% endif %}
+  <table>
+    {% for it in c['items'][:200] %}
+    <tr>
+      {% if it.code %}<td><a href="{{ url_for('main.lesson_detail', lid=it.lesson_id) }}{% if it.id %}?edit={{ it.id }}#form{% endif %}">{{ it.code }}</a></td>{% endif %}
+      <td>{% if it.recipe_id %}<a href="{{ url_for('main.recipe_detail', rid=it.recipe_id) }}">{{ it.name }}：{{ it.title }}</a>
+          {% elif it.material_id and not it.code %}<a href="{{ url_for('main.material_edit', mid=it.material_id) }}">{{ it.name }}</a>
+          {% elif it.lesson_id and not it.code %}<a href="{{ url_for('main.lesson_detail', lid=it.lesson_id) }}">{{ it.name }}</a>
+          {% else %}{{ it.name }}{% endif %}</td>
+      {% if it.experiment is defined and it.experiment is not none %}<td>{{ it.experiment }}</td><td class="muted">{{ it.category }}</td>{% endif %}
+      {% if it.cats %}<td>{{ it.cats.replace(',', '、') }}</td><td class="muted">{{ it.codes.replace(',', '、') }}</td>{% endif %}
+      {% if it.code and it.id %}<td><a href="{{ url_for('main.lesson_detail', lid=it.lesson_id) }}?edit={{ it.id }}#form">修改</a></td>{% endif %}
+    </tr>
+    {% endfor %}
+  </table>
+</div>
+{% else %}
+<div class="card"><p><span class="tag ok">沒有發現問題</span></p></div>
+{% endfor %}
+{% endblock %}

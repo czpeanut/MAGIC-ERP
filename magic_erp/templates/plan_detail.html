@@ -3,17 +3,29 @@
 {% block content %}
 <h1>{{ plan.name }} <span class="tag {{ plan.status }}">{{ PLAN_STATUS[plan.status] }}</span></h1>
 <div class="card">
-  <h2>各站-堂出貨</h2>
+  <h2>時程與出貨</h2>
+  <form method="post">{{ csrf_field() }}<input type="hidden" name="action" value="dates">
   <table>
-    <tr><th>站-堂</th><th>出貨單</th><th></th></tr>
-    {% for l in plan_lessons %}
+    <tr><th>站-堂</th><th>上課日期</th>
+      <th>採購到貨<div class="muted">前 {{ plan.purchase_lead }} 天</div></th><th>加工完成<div class="muted">前 {{ plan.process_lead }} 天</div></th>
+      <th>出貨<div class="muted">前 {{ plan.ship_lead }} 天</div></th><th>三點收貨</th><th>出貨單</th><th></th></tr>
+    {% for l in schedule %}
     <tr><td><a href="{{ url_for('main.lesson_detail', lid=l.id) }}">{{ l.code }}</a> {{ l.title }}</td>
-      <td>{% if l.shipment_id %}<a href="{{ url_for('main.shipment_detail', sid=l.shipment_id) }}"><span class="tag {{ l.shipment_status }}">{{ SHIPMENT_STATUS[l.shipment_status] }}</span> #{{ l.shipment_id }}</a>{% endif %}</td>
-      <td><a href="?lesson={{ l.id }}#preview">試算出貨量</a>
-        {% if not l.shipment_id and can('office', 'warehouse') %}
-        <form class="inline" method="post" action="{{ url_for('main.shipment_create', pid=plan.id, lid=l.id) }}">{{ csrf_field() }}<button class="small">產生出貨單</button></form>{% endif %}</td></tr>
-    {% else %}<tr><td colspan="3" class="muted">尚未加入站-堂</td></tr>{% endfor %}
+      <td>{% if can('office') %}<input type="date" name="class_date_{{ l.id }}" value="{{ l.class_date or '' }}">{% else %}{{ l.class_date or '' }}{% endif %}</td>
+      {% for st in l.steps %}
+      <td class="{{ 'bad' if st.overdue else ('warn-text' if st.soon else '') }}">
+        {% if st.done %}<span class="tag ok">✓</span>{% elif st.overdue %}<span class="tag bad">逾期</span>{% elif st.soon %}<span class="tag warn">7 天內</span>{% endif %}
+        {{ st.date[5:] }}{% if st.detail %}<div class="muted">{{ st.detail }}</div>{% endif %}</td>
+      {% else %}<td colspan="4" class="muted">填入上課日期後自動排出時程</td>{% endfor %}
+      <td>{% if l.shipment_id %}<a href="{{ url_for('main.shipment_detail', sid=l.shipment_id) }}"><span class="tag {{ l.shipment_status }}">{{ SHIPMENT_STATUS[l.shipment_status] }}</span></a>{% endif %}</td>
+      <td><a href="?lesson={{ l.id }}#preview">試算</a></td></tr>
+    {% else %}<tr><td colspan="8" class="muted">尚未加入站-堂</td></tr>{% endfor %}
   </table>
+  {% if schedule and can('office') %}<p><button class="secondary">儲存上課日期</button></p>{% endif %}
+  </form>
+  {% if can('office', 'warehouse') and schedule|selectattr('shipment_id', 'none')|list %}
+  <form method="post" action="{{ url_for('main.plan_ship_all', pid=plan.id) }}" class="inline">{{ csrf_field() }}<button class="small">產生所有未產生的出貨單</button></form>
+  {% endif %}
   <p><a href="{{ url_for('main.purchase', plan=plan.id) }}">此計畫的採購／加工需求 →</a></p>
 </div>
 
@@ -39,6 +51,16 @@
     <button class="secondary">更新狀態</button>
   </form>
   <p class="hint">「規劃中」與「執行中」的計畫都會納入採購需求；結案後不再計算。</p>
+  <hr>
+  <h2>複製為新計畫（例如下一季）</h2>
+  <form method="post" action="{{ url_for('main.plan_copy', pid=plan.id) }}" class="form-row">{{ csrf_field() }}
+    <label>新計畫名稱<input name="name" required value="{{ plan.name }}（複製）" size="24"></label>
+    <label>年度<input type="number" name="year" value="{{ plan.year or this_year }}" size="5"></label>
+    <label>季度<select name="season"><option value="">同原計畫</option>{% for s in SEASONS %}<option>{{ s }}</option>{% endfor %}</select></label>
+    <label>上課日期平移（天，空白＝不帶日期）<input type="number" name="shift_days" size="5" placeholder="例：91"></label>
+    <button class="secondary">複製</button>
+  </form>
+  <p class="hint">複製教室、人數、分類、站-堂與時程設定；新計畫為「規劃中」，不含出貨單。</p>
 </div>
 {% endif %}
 {% endblock %}

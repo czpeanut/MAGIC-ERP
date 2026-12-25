@@ -1,0 +1,17 @@
+{% extends 'base.html' %}
+{% block title %}採購單{% endblock %}
+{% block content %}
+<h1>採購單 <a class="btn secondary small" href="{{ url_for('main.purchase') }}">← 採購需求</a></h1>
+<p class="no-print"><a href="?status=ordered">已下單</a> · <a href="?status=received">已到貨</a> · <a href="?status=cancelled">已取消</a> · <a href="?status=all">全部</a></p>
+<div class="card">
+  <table>
+    <tr><th>#</th><th>廠商</th><th class="n">品項</th><th class="n">已到齊</th><th>狀態</th><th>建立</th><th>備註</th></tr>
+    {% for po in rows %}
+    <tr><td><a href="{{ url_for('main.purchase_order_detail', po_id=po.id) }}">{{ po.id }}</a></td><td>{{ po.supplier or '（未指定廠商）' }}</td>
+      <td class="n">{{ po.line_count }}</td><td class="n">{{ po.done_count or 0 }}</td>
+      <td><span class="tag {{ 'ok' if po.status == 'received' else ('closed' if po.status == 'cancelled' else 'warn') }}">{{ PO_STATUS[po.status] }}</span></td>
+      <td class="muted">{{ po.created_at }} {{ po.display_name or '' }}</td><td>{{ po.note }}</td></tr>
+    {% else %}<tr><td colspan="7" class="muted">無</td></tr>{% endfor %}
+  </table>
+</div>
+{% endblock %}

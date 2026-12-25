@@ -6,12 +6,34 @@
   <li><b>1</b>匯入／維護總表</li><li><b>2</b>建立備料計畫（教室備料資訊）</li><li><b>3</b>一點盤點</li>
   <li><b>4</b>採購需求 → 採購入庫</li><li><b>5</b>二點加工</li><li><b>6</b>二點清點出貨</li><li><b>7</b>三點確認收貨</li>
 </ol>
+{% if d.tasks %}
+<div class="card">
+  <h2>本週待辦與逾期 <span class="tag {{ 'bad' if d.tasks|selectattr('overdue')|list }}">{{ d.tasks|length }}</span></h2>
+  <table>
+    <tr><th>到期日</th><th>工作</th><th>計畫</th><th>站-堂</th><th>狀況</th></tr>
+    {% for t in d.tasks %}
+    <tr class="{{ 'bad' if t.overdue }}"><td>{{ t.date }}{% if t.overdue %} <span class="tag bad">逾期</span>{% endif %}</td>
+      <td>{{ t.label }}</td><td><a href="{{ url_for('main.plan_detail', pid=t.plan_id) }}">{{ t.plan }}</a></td><td>{{ t.code }}</td>
+      <td>{% if t.key in ('purchase', 'process') %}<a href="{{ url_for('main.purchase', plan=t.plan_id) }}">{{ t.detail }}</a>
+          {% elif t.shipment_id %}<a href="{{ url_for('main.shipment_detail', sid=t.shipment_id) }}">{{ t.detail or '查看出貨單' }}</a>
+          {% else %}{{ t.detail }}{% endif %}</td></tr>
+    {% endfor %}
+  </table>
+</div>
+{% endif %}
 <div class="grid">
+  <div class="card">
+    <h2>資料健檢</h2>
+    <p>{% if d.health.error %}<span class="stat bad">{{ d.health.error }}</span> 需修正　{% endif %}
+       {% if d.health.warn %}<span class="stat">{{ d.health.warn }}</span> 請確認{% endif %}
+       {% if not d.health.error and not d.health.warn %}<span class="tag ok">沒有需處理的問題</span>{% endif %}</p>
+    <p><a href="{{ url_for('main.health') }}">查看資料健檢 →</a></p>
+  </div>
   <div class="card">
     <h2>採購／加工建議</h2>
     <p><span class="stat {{ 'bad' if d.to_purchase }}">{{ d.to_purchase }}</span> 項需採購　
        <span class="stat {{ 'bad' if d.to_process }}">{{ d.to_process }}</span> 項需加工</p>
-    <p><a href="{{ url_for('main.purchase') }}">查看採購需求 →</a></p>
+    <p><a href="{{ url_for('main.purchase') }}">查看採購需求 →</a>{% if d.open_pos %}　<a href="{{ url_for('main.purchase_orders') }}">{{ d.open_pos }} 張採購單待到貨</a>{% endif %}</p>
   </div>
   <div class="card">
     <h2>執行中計畫：未完成出貨 <span class="tag">{{ d.pending|length }}</span></h2>

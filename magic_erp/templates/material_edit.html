@@ -11,6 +11,7 @@
       <label>單位<input name="unit" value="{{ m.unit }}" size="4" required></label>
       <label>規格<input name="spec" value="{{ m.spec }}"></label>
       <label>儲位<input name="location" value="{{ m.location }}" size="6"></label>
+      <label>廠商<input name="supplier" value="{{ m.supplier }}" list="supplier-list" size="10"></label>
       <label>安全存量<input type="number" step="any" name="safety_stock" value="{{ m.safety_stock|fmt }}"></label>
       <label>狀態<select name="active"><option value="1">使用中</option><option value="0" {{ 'selected' if not m.active }}>停用</option></select></label>
     </div>
@@ -74,4 +75,5 @@
   {% else %}<tr><td colspan="4" class="muted">無</td></tr>{% endfor %}</table>
 </div>
 </div>
+<datalist id="supplier-list">{% for sp in suppliers %}<option value="{{ sp }}">{% endfor %}</datalist>
 {% endblock %}
