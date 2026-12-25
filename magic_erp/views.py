@@ -3,7 +3,8 @@ import io
 from datetime import date
 
 import openpyxl
-from flask import Blueprint, Response, abort, flash, g, redirect, render_template, request, send_file, url_for
+from flask import (Blueprint, Response, abort, flash, g, jsonify, redirect, render_template, request, send_file,
+                   url_for)
 
 from . import importer, services as svc
 from werkzeug.security import generate_password_hash
@@ -177,6 +178,8 @@ def material_edit(mid):
     others = conn.execute("SELECT id, code, name, unit FROM materials WHERE id != ? ORDER BY name", (mid,)).fetchall()
     return render_template(
         "material_edit.html", m=m, used_in=used_in, as_product=as_product, as_raw=as_raw, moves=moves,
+        aliases=conn.execute("SELECT * FROM material_aliases WHERE material_id = ? ORDER BY alias", (mid,)).fetchall(),
+        units=conn.execute("SELECT * FROM material_units WHERE material_id = ? ORDER BY unit", (mid,)).fetchall(),
         others=others, similar=svc.similar_materials(conn, m["name"], mid), on_hand=svc.stock_on_hand(conn, mid),
     )
 
@@ -184,25 +187,123 @@ def material_edit(mid):
 @bp.route("/materials/<int:mid>/merge", methods=["POST"])
 @roles_required("designer", "warehouse")
 def material_merge(mid):
-    """把此材料合併到另一筆（同物異名）：所有引用改指向目標，再刪除此筆。"""
+    src, target = svc.merge_material(get_db(), mid, int(request.form["target_id"]))
+    return done(f"已將「{src['name']}」合併到「{target['name']}」，之後匯入「{src['name']}」會自動對應", "main.material_edit",
+                mid=target["id"])
+
+
+@bp.route("/materials/alias", methods=["POST"])
+@roles_required("designer", "office", "warehouse")
+def material_alias():
+    """設定別名；若該名稱已是一筆材料（例如剛匯入建立的），則直接合併。"""
     conn = get_db()
-    src = one("SELECT * FROM materials WHERE id = ?", mid)
-    target = one("SELECT * FROM materials WHERE id = ?", int(request.form["target_id"]))
-    for table, col in [("bom_lines", "material_id"), ("stock_moves", "material_id"), ("recipes", "product_id"),
-                       ("recipe_inputs", "raw_id"), ("shipment_lines", "material_id"),
-                       ("stocktake_lines", "material_id"), ("classroom_equipment", "material_id"),
-                       ("equipment_check_lines", "material_id")]:
-        conn.execute(f"UPDATE OR IGNORE {table} SET {col} = ? WHERE {col} = ?", (target["id"], mid))
-    leftovers = conn.execute(
-        "SELECT (SELECT COUNT(*) FROM recipes WHERE product_id = :m) + (SELECT COUNT(*) FROM recipe_inputs WHERE raw_id = :m)"
-        " + (SELECT COUNT(*) FROM shipment_lines WHERE material_id = :m) + (SELECT COUNT(*) FROM stocktake_lines WHERE material_id = :m)"
-        " + (SELECT COUNT(*) FROM classroom_equipment WHERE material_id = :m)",
-        {"m": mid},
-    ).fetchone()[0]
-    if leftovers:
-        raise BusinessError("兩筆材料在同一張配方、出貨單、盤點單或教室配置中同時出現，無法自動合併，請先手動調整")
-    conn.execute("DELETE FROM materials WHERE id = ?", (mid,))
-    return done(f"已將「{src['name']}」合併到「{target['name']}」", "main.material_edit", mid=target["id"])
+    name, target_id = request.form["name"].strip(), int(request.form["target_id"])
+    existing = conn.execute("SELECT id FROM materials WHERE name = ?", (name,)).fetchone()
+    if existing and existing["id"] != target_id:
+        svc.merge_material(conn, existing["id"], target_id)
+    else:
+        svc.add_alias(conn, name, target_id)
+    target = one("SELECT name FROM materials WHERE id = ?", target_id)
+    conn.commit()
+    flash(f"「{name}」之後會自動對應到「{target['name']}」", "ok")
+    return redirect(request.form.get("back") or url_for("main.material_edit", mid=target_id))
+
+
+@bp.route("/materials/<int:mid>/unit", methods=["POST"])
+@roles_required("designer", "office", "warehouse")
+def material_unit(mid):
+    conn = get_db()
+    m = one("SELECT * FROM materials WHERE id = ?", mid)
+    unit = request.form["unit"].strip()
+    svc.set_unit_factor(conn, mid, unit, num(request.form.get("factor")))
+    conn.commit()
+    flash(f"已設定 1 {unit} = {request.form.get('factor')} {m['unit']}", "ok")
+    return redirect(request.form.get("back") or url_for("main.material_edit", mid=mid))
+
+
+@bp.route("/materials/<int:mid>/alias/<int:aid>/delete", methods=["POST"])
+@roles_required("designer", "office", "warehouse")
+def material_alias_delete(mid, aid):
+    get_db().execute("DELETE FROM material_aliases WHERE id = ? AND material_id = ?", (aid, mid))
+    return done("已刪除別名", "main.material_edit", mid=mid)
+
+
+@bp.route("/materials/<int:mid>/unit/<int:uid>/delete", methods=["POST"])
+@roles_required("designer", "office", "warehouse")
+def material_unit_delete(mid, uid):
+    get_db().execute("DELETE FROM material_units WHERE id = ? AND material_id = ?", (uid, mid))
+    return done("已刪除單位換算", "main.material_edit", mid=mid)
+
+
+# 輸入輔助 API ------------------------------------------------------------
+
+REFERENCE_PLAN = {"room_count": 1, "capacity": 24, "class_count": 3, "total_students": 72, "teacher_count": 2}
+
+
+@bp.route("/api/materials")
+@login_required
+def api_materials():
+    return jsonify(svc.search_materials(get_db(), request.args.get("q", "")))
+
+
+@bp.route("/api/materials/<int:mid>")
+@login_required
+def api_material(mid):
+    profile = svc.material_profile(get_db(), mid)
+    if profile is None:
+        abort(404)
+    return jsonify(profile)
+
+
+@bp.route("/api/materials/check")
+@login_required
+def api_material_check():
+    """輸入的品名是既有材料、別名，還是新材料（附相似候選）。"""
+    conn = get_db()
+    name = request.args.get("name", "").strip()
+    m = svc.find_material(conn, name) if name else None
+    if m:
+        return jsonify({"status": "existing", "id": m["id"], "name": m["name"], "unit": m["unit"]})
+    similar = svc.search_materials(conn, name, 5) if name else []
+    return jsonify({"status": "new", "similar": similar, "process": svc.process_suggestion(
+        conn, {"id": 0, "name": name, "unit": ""}) if name else None})
+
+
+@bp.route("/api/preview")
+@login_required
+def api_preview():
+    conn = get_db()
+    a = request.args
+    line = {"category": a.get("category"), **{k: num(a.get(k)) for k in ("group_size", "per_group", "per_class", "extra")}}
+    plan = None
+    if a.get("plan_id"):
+        plan = conn.execute("SELECT * FROM plans WHERE id = ?", (a["plan_id"],)).fetchone()
+    plan = plan or REFERENCE_PLAN
+    qty, rounded, text, err = svc.explain_qty(line, plan)
+    return jsonify({"qty": svc.fmt(round(qty, 4)), "rounded": rounded, "formula": text, "error": err})
+
+
+@bp.route("/api/recipes/quick", methods=["POST"])
+@roles_required("designer")
+def api_recipe_quick():
+    """從總表表單直接建立加工配方（含一種原料）。"""
+    conn = get_db()
+    data = request.get_json(force=True)
+    product = one("SELECT * FROM materials WHERE id = ?", int(data["product_id"]))
+    title, raw_name = (data.get("title") or "").strip(), (data.get("raw_name") or "").strip()
+    qty = num(data.get("qty_per_unit"))
+    if not title or not raw_name or qty <= 0:
+        return jsonify({"error": "請填寫加工標題、原料與每單位用量"}), 400
+    raw = svc.find_material(conn, raw_name)
+    if raw is None:
+        raw, _ = svc.get_or_create_material(conn, raw_name, data.get("raw_unit") or product["unit"])
+    if raw["id"] == product["id"]:
+        return jsonify({"error": "原料不能是產物本身"}), 400
+    rid, _ = svc.get_or_create_recipe(conn, product["id"], title, data.get("method", ""))
+    conn.execute("INSERT OR REPLACE INTO recipe_inputs (recipe_id, raw_id, qty_per_unit) VALUES (?, ?, ?)",
+                 (rid, raw["id"], qty))
+    conn.commit()
+    return jsonify({"id": rid, "label": f"{product['name']}：{title}"})
 
 
 # 站-堂 / 總表 -------------------------------------------------------------
@@ -256,11 +357,37 @@ def lesson_detail(lid):
         edit = conn.execute("SELECT * FROM bom_lines WHERE id = ? AND lesson_id = ?", (request.args["edit"], lid)).fetchone()
     return render_template(
         "lesson_detail.html", lesson=lesson, lines=lines, inputs=inputs, edit=edit,
-        materials=conn.execute("SELECT id, name, unit FROM materials WHERE active = 1 ORDER BY name").fetchall(),
+        edit_material=conn.execute("SELECT * FROM materials WHERE id = ?", (edit["material_id"],)).fetchone() if edit else None,
+        experiments=sorted({line["experiment"] for line in lines if line["experiment"]}),
+        plans=conn.execute("SELECT id, name FROM plans WHERE status != 'closed' ORDER BY id DESC").fetchall(),
+        reference_plan=REFERENCE_PLAN,
         recipes=conn.execute(
             "SELECT rc.id, rc.title, m.name FROM recipes rc JOIN materials m ON m.id = rc.product_id ORDER BY m.name"
         ).fetchall(),
     )
+
+
+def _line_material(conn, f):
+    """總表表單的材料：可用選到的 id，或直接輸入品名（既有、別名或新材料）。"""
+    name = (f.get("material_name") or "").strip()
+    if f.get("material_id"):
+        m = conn.execute("SELECT * FROM materials WHERE id = ?", (f["material_id"],)).fetchone()
+        if m and (not name or name in (m["name"],) or svc.find_material(conn, name) == m):
+            return m["id"]
+    if not name:
+        raise BusinessError("請輸入材料項目")
+    m = svc.find_material(conn, name)
+    if m:
+        return m["id"]
+    similar = svc.similar_materials(conn, name)
+    if similar:
+        raise BusinessError(f"「{name}」與既有材料「{similar[0]['name']}」幾乎相同，請直接選用既有材料")
+    unit = (f.get("new_unit") or "").strip()
+    if not unit:
+        raise BusinessError(f"「{name}」是新材料，請填寫單位")
+    m, _ = svc.get_or_create_material(conn, name, unit)
+    flash(f"已新增材料「{name}」（{unit}）", "ok")
+    return m["id"]
 
 
 @bp.route("/lessons/<int:lid>/lines", methods=["POST"])
@@ -276,7 +403,9 @@ def lesson_line_save(lid):
     values.update({k: num(f.get(k)) for k in LINE_NUM})
     if values["group_size"] == 0 and values["per_class"] == 0:
         raise BusinessError("「幾人一組」與「單班數量」至少要填一個")
-    material_id = int(f["material_id"])
+    if svc.usage_from_experiment(values["experiment"]) == "gift":
+        raise BusinessError("禮物請選擇「禮物-常態」（春季班／秋季班）或「禮物-營隊」（夏令營／冬令營），才會依季度篩選")
+    material_id = _line_material(conn, f)
     recipe_id = int(f["recipe_id"]) if f.get("recipe_id") else None
     if recipe_id:
         rc = one("SELECT product_id FROM recipes WHERE id = ?", recipe_id)

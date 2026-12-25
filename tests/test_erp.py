@@ -1,4 +1,5 @@
 import io
+import re
 
 import openpyxl
 import pytest
@@ -396,3 +397,139 @@ def test_migrates_v2_database(tmp_path):
     create_app({"DATABASE": str(path)})
     conn = sqlite3.connect(path)
     assert conn.execute("SELECT active FROM users").fetchone()[0] == 1
+
+
+# 輸入輔助（聯想、常用值、加工建議、試算、別名與單位換算）-------------------
+
+def test_search_materials_fuzzy(conn):
+    names = lambda q: [r["name"] for r in svc.search_materials(conn, q)]
+    assert names("量杯")[0] == "量杯_500mL"
+    assert names("紙杯 7OZ")[0] == "紙杯_7oz"          # 全半形、大小寫、空白、底線都忽略
+    assert names(conn.execute("SELECT code FROM materials WHERE name = '剪刀'").fetchone()[0])[0] == "剪刀"   # 料號
+    svc.add_alias(conn, "剪子", mid(conn, "剪刀"))
+    hit = svc.search_materials(conn, "剪子")[0]
+    assert hit["name"] == "剪刀" and hit["via"] == "剪子" and hit["exact"]
+    assert svc.find_material(conn, "剪 子")["name"] == "剪刀"
+    assert names("色素") and names("完全不相干的字") == []
+
+
+def test_material_profile_and_process_suggestion(conn):
+    p = svc.material_profile(conn, mid(conn, "剪刀"))
+    assert p["top_category"] == "教室_設備暨物品" and p["lessons"] == ["1-1", "1-2"]
+    assert p["typical"]["group_size"] in (1, 2)
+    p = svc.material_profile(conn, mid(conn, "色素水_藍色"))
+    assert p["recipes"][0]["title"] == "調配藍色色素水" and "色素粉_藍色" in p["recipes"][0]["inputs"]
+    m, _ = svc.get_or_create_material(conn, "毛根_紅色（已裁切）", "段")
+    svc.get_or_create_material(conn, "毛根 紅色", "支")
+    sg = svc.process_suggestion(conn, m)
+    assert sg["raw_name"] == "毛根 紅色" and sg["title"] == "裁切毛根 紅色" and sg["raw_unit"] == "支"
+    m2, _ = svc.get_or_create_material(conn, "吸管（已打孔+剪裁）", "段")
+    assert svc.process_suggestion(conn, m2)["title"] == "打孔剪裁吸管"
+    assert svc.process_suggestion(conn, svc.find_material(conn, "彩色貼紙（已裁切）")) is None  # 已有配方
+
+
+def test_explain_qty():
+    qty, rounded, text, err = svc.explain_qty(line("教室_設備暨物品", 2, 1, 0, 1), P)
+    assert (qty, rounded, err) == (21, 21, None) and "÷ 2" in text and "間" in text
+    _, rounded, text, _ = svc.explain_qty(line("課程_耗材", 1, 2, 0, 10), P)
+    assert rounded == 163 and "%" in text
+    assert svc.explain_qty(line("生鮮", 0, 0, 0, 0), P)[3]
+
+
+def test_assist_api(app):
+    client = app.test_client()
+    login(client, "designer")
+    r = client.get("/api/materials?q=量杯").get_json()
+    assert r[0]["name"] == "量杯_500mL" and "on_hand" in r[0]
+    p = client.get(f"/api/materials/{r[0]['id']}").get_json()
+    assert p["top_category"] == "教室_共用器材"
+    assert client.get("/api/materials/check?name=剪刀").get_json()["status"] == "existing"
+    chk = client.get("/api/materials/check?name=剪刀2").get_json()
+    assert chk["status"] == "new" and chk["similar"][0]["name"] == "剪刀"
+    pv = client.get("/api/preview?category=課程_耗材&group_size=1&per_group=2&per_class=0&extra=10&plan_id=1").get_json()
+    assert pv["rounded"] == 163 and pv["formula"]
+    assert client.get("/api/preview?category=課程_耗材&group_size=1&per_group=1").get_json()["rounded"] == 74  # 參考值 72+2
+
+    app.config["CSRF_ENABLED"] = True
+    with app.app_context():
+        m, _ = svc.get_or_create_material(get_db(), "卡紙（已裁切）", "張")
+        get_db().commit()
+        product_id = m["id"]
+    body = {"product_id": product_id, "title": "裁切卡紙", "raw_name": "卡紙_A4", "qty_per_unit": 0.125, "raw_unit": "張"}
+    assert client.post("/api/recipes/quick", json=body).status_code == 400            # 沒帶 CSRF
+    page = client.get("/lessons/1").get_data(as_text=True)
+    token = re.search(r'name="csrf-token" content="([^"]+)"', page).group(1)
+    r = client.post("/api/recipes/quick", json=body, headers={"X-CSRF-Token": token}).get_json()
+    assert r["label"] == "卡紙（已裁切）：裁切卡紙"
+    with app.app_context():
+        ins = svc.recipe_inputs(get_db(), r["id"])
+        assert [(i["name"], i["qty_per_unit"]) for i in ins] == [("卡紙_A4", 0.125)]
+
+
+def test_line_save_by_name(app):
+    client = app.test_client()
+    login(client, "designer")
+    base = {"experiment": "實驗", "category": "課程_耗材", "group_size": 1, "per_group": 1, "per_class": 0, "extra": 0}
+    with app.app_context():
+        svc.add_alias(get_db(), "剪子", mid(get_db(), "剪刀"))
+        get_db().commit()
+        lesson_id = lid(get_db(), "1-1")
+    def count():
+        with app.app_context():
+            return get_db().execute("SELECT COUNT(*) FROM bom_lines WHERE lesson_id = ?", (lesson_id,)).fetchone()[0]
+
+    n0 = count()
+    client.post(f"/lessons/{lesson_id}/lines", data={**base, "material_name": "剪子"})           # 別名
+    client.post(f"/lessons/{lesson_id}/lines", data={**base, "material_name": "全新材料"})        # 新材料沒單位 → 拒絕
+    client.post(f"/lessons/{lesson_id}/lines", data={**base, "material_name": "剪刀 "})           # 既有
+    client.post(f"/lessons/{lesson_id}/lines", data={**base, "material_name": "紙杯 7oz"})        # 與既有幾乎相同 → 拒絕
+    client.post(f"/lessons/{lesson_id}/lines", data={**base, "material_name": "全新材料", "new_unit": "包"})
+    client.post(f"/lessons/{lesson_id}/lines", data={**base, "material_name": "剪刀", "experiment": "禮物"})  # 禮物沒分季
+    assert count() == n0 + 3
+    with app.app_context():
+        assert svc.find_material(get_db(), "全新材料")["unit"] == "包"
+        assert svc.find_material(get_db(), "紙杯 7oz") is None
+
+
+def test_import_alias_and_unit_conversion(conn):
+    rows = [
+        ("實驗", "膠帶", "教室_補充耗材", 0, 0, 2, "捲", 1, None, "X"),
+        ("實驗", "膠帶", "課程_耗材", 1, 30, 0, "公分", 10, None, "X"),
+        ("實驗", "彩帶（已裁切）", "課程_耗材", 1, 1, 0, "條", 0, None, "O", "膠帶", 15, "公分", "裁切彩帶", ""),
+        ("實驗", "拍照用LED燈", "教室_共用器材", 0, 0, 1, "個", 0, None, "X"),
+        ("禮物", "彈力球", "課程_耗材", 1, 1, 0, "顆", 0, None, "X"),
+    ]
+    do_import(conn, workbook("2-9", [("x", "拍照用 LED燈", "教室_共用器材", 0, 0, 1, "個", 0, None, "X")]))
+    rep = do_import(conn, workbook("2-1", rows))
+    kinds = {(s["type"], s.get("name"), s.get("unit")) for s in rep["suggestions"]}
+    assert ("unit", "膠帶", "公分") in kinds and ("alias", "拍照用LED燈", None) in kinds
+    assert any("只寫「禮物」" in w for w in rep["warnings"])
+
+    # 處理建議：合併同物異名、設定 1 捲 = 1000 公分，再匯入一次
+    svc.merge_material(conn, mid(conn, "拍照用LED燈"), mid(conn, "拍照用 LED燈"))
+    svc.set_unit_factor(conn, mid(conn, "膠帶"), "公分", 0.001)
+    rep = do_import(conn, workbook("2-1", rows))
+    assert not rep["suggestions"] and "拍照用LED燈" in rep["aliased"] and rep["converted"]
+    lines = {(r["name"], r["category"]): r for r in conn.execute(
+        "SELECT b.*, m.name FROM bom_lines b JOIN materials m ON m.id = b.material_id WHERE lesson_id = ?", (lid(conn, "2-1"),))}
+    tape = lines[("膠帶", "課程_耗材")]
+    assert tape["per_group"] == pytest.approx(0.03) and tape["extra"] == 10      # 耗材多備是百分比，不換算
+    assert lines[("拍照用 LED燈", "教室_共用器材")]
+    rc = conn.execute("SELECT id FROM recipes WHERE title = '裁切彩帶'").fetchone()["id"]
+    assert svc.recipe_inputs(conn, rc)[0]["qty_per_unit"] == pytest.approx(0.015)
+
+
+def test_material_alias_endpoint_merges(app):
+    client = app.test_client()
+    login(client, "office")
+    with app.app_context():
+        conn = get_db()
+        do_import(conn, workbook("4-2", [("x", "量杯 500ml", "教室_共用器材", 4, 1, 0, "個", 0, None, "X")]))
+        conn.commit()
+        dup, target = mid(conn, "量杯 500ml"), mid(conn, "量杯_500mL")
+    client.post("/materials/alias", data={"name": "量杯 500ml", "target_id": target, "back": "/import"})
+    with app.app_context():
+        conn = get_db()
+        assert not conn.execute("SELECT 1 FROM materials WHERE id = ?", (dup,)).fetchone()
+        assert svc.find_material(conn, "量杯 500ml")["id"] == target
+    assert client.get(f"/materials/{target}").status_code == 200

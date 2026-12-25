@@ -13,7 +13,7 @@
   {% if can('designer') %}
   <form method="post" class="form-row" style="margin-top:8px">{{ csrf_field() }}
     <input type="hidden" name="action" value="input">
-    <label>原料<select name="raw_id">{% for m in materials %}<option value="{{ m.id }}">{{ m.name }}（{{ m.unit }}）</option>{% endfor %}</select></label>
+    <label>原料<select name="raw_id" class="search">{% for m in materials %}<option value="{{ m.id }}">{{ m.name }}（{{ m.unit }}）</option>{% endfor %}</select></label>
     <label>每 1 單位產物用量（0＝移除）<input type="number" step="any" name="qty_per_unit" required></label>
     <button class="secondary">加入 / 更新</button>
   </form>

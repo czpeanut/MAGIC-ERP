@@ -41,7 +41,7 @@
 <div class="card">
   <h2>設定標準配置</h2>
   <form method="post" action="{{ url_for('main.classroom_standard', rid=room.id) }}" class="form-row">{{ csrf_field() }}
-    <label>器材<select name="material_id">{% for m in candidates %}<option value="{{ m.id }}">{{ m.name }}（{{ m.unit }}）</option>{% endfor %}</select></label>
+    <label>器材<select name="material_id" class="search">{% for m in candidates %}<option value="{{ m.id }}">{{ m.name }}（{{ m.unit }}）</option>{% endfor %}</select></label>
     <label>標準數量（0＝移除）<input type="number" step="any" name="standard_qty" required></label>
     <button class="secondary">儲存</button>
   </form>

@@ -31,10 +31,34 @@
           {% if r.warnings %}<span class="tag warn">警告 {{ r.warnings|length }}</span>{% endif %}
           {% if not r.errors and not r.warnings %}<span class="tag ok">正常</span>{% endif %}
           {% if r.plan_id and not dry_run %}<a href="{{ url_for('main.plan_detail', pid=r.plan_id) }}">備料計畫</a>{% endif %}</td></tr>
+    {% if r.aliased or r.converted %}
+    <tr><td colspan="7" class="muted">{% if r.aliased %}依別名對應：{{ r.aliased|join('、') }}　{% endif %}{% if r.converted %}已換算單位：{{ r.converted|join('、') }}{% endif %}</td></tr>
+    {% endif %}
     {% if r.errors or r.warnings %}
     <tr><td colspan="7">
       {% if r.errors %}<ul class="err-list">{% for e in r.errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
       {% if r.warnings %}<ul class="warn-list">{% for w in r.warnings %}<li>{{ w }}</li>{% endfor %}</ul>{% endif %}
+      {% if r.suggestions and can('designer', 'office', 'warehouse') %}
+      <div class="assist"><b>一鍵處理</b>（設定後會記住，下次匯入自動套用；處理完請再匯入一次）
+        <ul style="margin:4px 0 0; padding-left:20px">
+        {% for sg in r.suggestions %}
+          {% if sg.type == 'alias' %}
+          <li>「{{ sg.name }}」→
+            <form class="suggest-form" method="post" action="{{ url_for('main.material_alias') }}">{{ csrf_field() }}
+              <input type="hidden" name="name" value="{{ sg.name }}"><input type="hidden" name="target_id" value="{{ sg.target_id }}">
+              <input type="hidden" name="back" value="{{ url_for('main.import_excel') }}">
+              <button class="secondary small">視為「{{ sg.target_name }}」</button></form></li>
+          {% elif sg.type == 'unit' %}
+          <li>「{{ sg.name }}」以「{{ sg.unit }}」填寫 →
+            <form class="suggest-form" method="post" action="{{ url_for('main.material_unit', mid=sg.material_id) }}">{{ csrf_field() }}
+              <input type="hidden" name="unit" value="{{ sg.unit }}"><input type="hidden" name="back" value="{{ url_for('main.import_excel') }}">
+              1 {{ sg.unit }} = <input type="number" step="any" name="factor" size="6" required value="{{ 1 if sg.unit in ('台', '臺', '個', '支') and sg.master_unit in ('台', '臺', '個', '支') else '' }}"> {{ sg.master_unit }}
+              <button class="secondary small">設定換算</button></form></li>
+          {% endif %}
+        {% endfor %}
+        </ul>
+      </div>
+      {% endif %}
     </td></tr>
     {% endif %}
     {% endfor %}

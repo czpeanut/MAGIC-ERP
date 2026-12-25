@@ -30,6 +30,7 @@ def init_app(app):
         PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
     )
     app.jinja_env.globals["csrf_field"] = csrf_field
+    app.jinja_env.globals["csrf_token"] = csrf_token
 
     @app.before_request
     def check_csrf():

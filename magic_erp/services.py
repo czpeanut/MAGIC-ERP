@@ -10,7 +10,7 @@
 import math
 import re
 import unicodedata
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import date, timedelta
 
 
@@ -172,6 +172,195 @@ def similar_materials(conn, name, exclude_id=None):
         m for m in conn.execute("SELECT id, name FROM materials")
         if m["id"] != exclude_id and m["name"] != name and normalize_name(m["name"]) == key
     ]
+
+
+def find_material(conn, name):
+    """依品名或別名找材料，找不到回傳 None。"""
+    name = (name or "").strip()
+    row = conn.execute("SELECT * FROM materials WHERE name = ?", (name,)).fetchone()
+    if row:
+        return row
+    return conn.execute(
+        "SELECT m.* FROM material_aliases a JOIN materials m ON m.id = a.material_id WHERE a.alias_key = ?",
+        (normalize_name(name),),
+    ).fetchone()
+
+
+def add_alias(conn, alias, material_id):
+    alias = alias.strip()
+    key = normalize_name(alias)
+    target = conn.execute("SELECT name FROM materials WHERE id = ?", (material_id,)).fetchone()
+    if not key or target is None:
+        raise BusinessError("別名或材料不正確")
+    if normalize_name(target["name"]) == key and target["name"] == alias:
+        return
+    other = conn.execute("SELECT id FROM materials WHERE name = ? AND id != ?", (alias, material_id)).fetchone()
+    if other:
+        raise BusinessError(f"「{alias}」已是另一筆材料的品名，請改用「合併」")
+    conn.execute(
+        "INSERT INTO material_aliases (alias, alias_key, material_id) VALUES (?, ?, ?)"
+        " ON CONFLICT (alias_key) DO UPDATE SET alias = excluded.alias, material_id = excluded.material_id",
+        (alias, key, material_id),
+    )
+
+
+def set_unit_factor(conn, material_id, unit, factor):
+    unit = (unit or "").strip()
+    if not unit or factor <= 0:
+        raise BusinessError("單位與換算數量必須填寫且大於 0")
+    m = conn.execute("SELECT unit FROM materials WHERE id = ?", (material_id,)).fetchone()
+    if m and m["unit"] == unit:
+        raise BusinessError("與主檔單位相同，不需要換算")
+    conn.execute(
+        "INSERT INTO material_units (material_id, unit, factor) VALUES (?, ?, ?)"
+        " ON CONFLICT (material_id, unit) DO UPDATE SET factor = excluded.factor",
+        (material_id, unit, factor),
+    )
+
+
+def unit_factor(conn, material, unit):
+    """以 unit 填寫的數量要乘以多少才是主檔單位；None 表示單位不同且未設定換算。"""
+    unit = (unit or "").strip()
+    if not unit or unit == material["unit"]:
+        return 1.0
+    row = conn.execute("SELECT factor FROM material_units WHERE material_id = ? AND unit = ?",
+                       (material["id"], unit)).fetchone()
+    return row["factor"] if row else None
+
+
+def _bigrams(text):
+    return {text[i:i + 2] for i in range(len(text) - 1)} or {text}
+
+
+def search_materials(conn, q, limit=12):
+    """材料聯想：品名、別名、料號都可比對；忽略全半形、空白、底線差異，並容許部分字詞相符。"""
+    key = normalize_name(q)
+    if not key:
+        return []
+    aliases = defaultdict(list)
+    for a in conn.execute("SELECT alias, material_id FROM material_aliases"):
+        aliases[a["material_id"]].append(a["alias"])
+    stats = {r["material_id"]: r for r in conn.execute(
+        "SELECT material_id, COUNT(DISTINCT lesson_id) AS lessons FROM bom_lines GROUP BY material_id")}
+    on_hand = stock_on_hand(conn)
+    scored = []
+    for m in conn.execute("SELECT * FROM materials WHERE active = 1"):
+        best, via = 0, None
+        for text in [m["name"], m["code"], *aliases[m["id"]]]:
+            t = normalize_name(text)
+            if t == key:
+                score = 100
+            elif t.startswith(key):
+                score = 80
+            elif key in t:
+                score = 60
+            else:
+                overlap = len(_bigrams(key) & _bigrams(t)) / len(_bigrams(key))
+                score = int(overlap * 50) if overlap >= 0.5 else 0
+            if score > best:
+                best, via = score, (text if text != m["name"] else None)
+        if best:
+            lessons = stats[m["id"]]["lessons"] if m["id"] in stats else 0
+            scored.append((best, lessons, m, via))
+    scored.sort(key=lambda x: (-x[0], -x[1], x[2]["name"]))
+    return [
+        {"id": m["id"], "name": m["name"], "unit": m["unit"], "lessons": lessons, "on_hand": on_hand[m["id"]],
+         "via": via, "exact": score == 100, "score": score}
+        for score, lessons, m, via in scored[:limit]
+    ]
+
+
+PROCESS_SUFFIX = re.compile(r"[（(]\s*(已[^）)]+)[）)]")
+
+
+def process_suggestion(conn, material):
+    """品名含「（已裁切）」這類標記、但尚無配方時，建議加工配方（標題與原料）。"""
+    if conn.execute("SELECT 1 FROM recipes WHERE product_id = ?", (material["id"],)).fetchone():
+        return None
+    match = PROCESS_SUFFIX.search(material["name"])
+    if not match:
+        return None
+    verb = re.sub(r"[+＋、/]", "", match.group(1)[1:])
+    raw_name = (material["name"][:match.start()] + material["name"][match.end():]).strip(" _")
+    raw = find_material(conn, raw_name)
+    if raw is None:
+        similar = [m for m in conn.execute("SELECT * FROM materials WHERE id != ?", (material["id"],))
+                   if normalize_name(m["name"]) == normalize_name(raw_name)]
+        raw = similar[0] if similar else None
+    return {"title": f"{verb}{raw['name'] if raw else raw_name}", "raw_name": raw["name"] if raw else raw_name,
+            "raw_id": raw["id"] if raw else None, "raw_unit": raw["unit"] if raw else material["unit"]}
+
+
+def material_profile(conn, material_id):
+    """某材料在其他站-堂通常怎麼填：分類、幾人一組、單組／單班數量、多備、配方。"""
+    m = conn.execute("SELECT * FROM materials WHERE id = ?", (material_id,)).fetchone()
+    if m is None:
+        return None
+    lines = conn.execute(
+        """SELECT b.*, l.code FROM bom_lines b JOIN lessons l ON l.id = b.lesson_id WHERE b.material_id = ?
+           ORDER BY l.code""", (material_id,)).fetchall()
+    categories = Counter(line["category"] for line in lines)
+    top = categories.most_common(1)[0][0] if categories else None
+    same_cat = [line for line in lines if line["category"] == top]
+    typical = None
+    if same_cat:
+        combo = Counter((line["group_size"], line["per_group"], line["per_class"], line["extra"]) for line in same_cat)
+        d, e, f, h = combo.most_common(1)[0][0]
+        typical = {"group_size": d, "per_group": e, "per_class": f, "extra": h}
+    recipes = [
+        {"id": r["id"], "title": r["title"],
+         "inputs": "、".join(f"{i['name']} ×{fmt(i['qty_per_unit'])}{i['unit']}" for i in recipe_inputs(conn, r["id"]))}
+        for r in conn.execute("SELECT * FROM recipes WHERE product_id = ? ORDER BY title", (material_id,))
+    ]
+    return {
+        "id": m["id"], "name": m["name"], "unit": m["unit"], "categories": dict(categories), "top_category": top,
+        "lessons": sorted({line["code"] for line in lines}), "typical": typical, "recipes": recipes,
+        "process": process_suggestion(conn, m), "on_hand": stock_on_hand(conn, material_id),
+    }
+
+
+def explain_qty(line, plan):
+    """出貨量與計算式說明（給即時試算用）。回傳 (數量, 進位後, 算式, 錯誤)。"""
+    qty, err = line_qty(line, plan)
+    if err:
+        return 0, 0, "", err
+    d, e, f, h = (fmt(line[k]) for k in ("group_size", "per_group", "per_class", "extra"))
+    p = {k: fmt(plan[k]) for k in ("capacity", "room_count", "total_students", "teacher_count", "class_count")}
+    if line["category"] in FIXED_CATEGORIES:
+        text = (f"{e} ÷ {d} × {p['capacity']} 人 × {p['room_count']} 間 + {h}" if not line["per_class"]
+                else f"{f} × {p['room_count']} 間 + {h}")
+    elif not line["per_class"]:
+        text = f"{e} ÷ {d} ×（{p['total_students']} 人 + {p['teacher_count']} 講師）×（1 + {h}%）"
+    else:
+        text = f"{f} ×（{p['class_count']} 班 + {p['teacher_count']} 講師 + {h} 班份）"
+    return qty, ceil(qty), text, None
+
+
+def merge_material(conn, src_id, target_id):
+    """同物異名合併：所有引用改指向目標並刪除來源；來源品名與別名記為目標的別名，下次匯入自動對應。"""
+    src = conn.execute("SELECT * FROM materials WHERE id = ?", (src_id,)).fetchone()
+    target = conn.execute("SELECT * FROM materials WHERE id = ?", (target_id,)).fetchone()
+    if src is None or target is None or src_id == target_id:
+        raise BusinessError("請選擇另一筆材料")
+    for table, col in [("bom_lines", "material_id"), ("stock_moves", "material_id"), ("recipes", "product_id"),
+                       ("recipe_inputs", "raw_id"), ("shipment_lines", "material_id"),
+                       ("stocktake_lines", "material_id"), ("classroom_equipment", "material_id"),
+                       ("equipment_check_lines", "material_id"), ("material_aliases", "material_id")]:
+        conn.execute(f"UPDATE OR IGNORE {table} SET {col} = ? WHERE {col} = ?", (target_id, src_id))
+    leftovers = conn.execute(
+        "SELECT (SELECT COUNT(*) FROM recipes WHERE product_id = :m) + (SELECT COUNT(*) FROM recipe_inputs WHERE raw_id = :m)"
+        " + (SELECT COUNT(*) FROM shipment_lines WHERE material_id = :m) + (SELECT COUNT(*) FROM stocktake_lines WHERE material_id = :m)"
+        " + (SELECT COUNT(*) FROM classroom_equipment WHERE material_id = :m)",
+        {"m": src_id},
+    ).fetchone()[0]
+    if leftovers:
+        raise BusinessError("兩筆材料在同一張配方、出貨單、盤點單或教室配置中同時出現，無法自動合併，請先手動調整")
+    if src["unit"] != target["unit"]:
+        conn.execute("INSERT OR IGNORE INTO material_units (material_id, unit, factor) VALUES (?, ?, 1)",
+                     (target_id, src["unit"]))
+    conn.execute("DELETE FROM materials WHERE id = ?", (src_id,))
+    add_alias(conn, src["name"], target_id)
+    return src, target
 
 
 def get_or_create_recipe(conn, product_id, title, method=""):

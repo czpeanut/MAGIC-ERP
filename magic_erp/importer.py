@@ -144,6 +144,7 @@ def import_parsed(conn, parsed, user_id=None, create_plan=False):
         "filename": parsed["filename"], "lesson": parsed["lesson_code"], "rows": len(parsed["rows"]),
         "lines": 0, "materials_created": [], "recipes_created": [], "warnings": list(parsed["warnings"]),
         "errors": list(parsed["errors"]), "plan_id": None, "stock": parsed["stock"],
+        "suggestions": [], "aliased": [], "converted": [],
     }
     if parsed["errors"]:
         return report
@@ -160,15 +161,34 @@ def import_parsed(conn, parsed, user_id=None, create_plan=False):
         (parsed["filename"], datetime.now().strftime("%Y-%m-%d %H:%M"), lesson_id),
     )
 
+    seen_suggestions = set()
+
+    def suggest(kind, **data):
+        key = (kind, *data.values())
+        if key not in seen_suggestions:
+            seen_suggestions.add(key)
+            report["suggestions"].append({"type": kind, **data})
+
     def material(name, unit, label):
-        m, created = svc.get_or_create_material(conn, name, unit)
-        if created:
+        """回傳 (材料, 換算倍數)。依序比對品名、別名，找不到才新增。"""
+        m = svc.find_material(conn, name)
+        if m is None:
+            m, _ = svc.get_or_create_material(conn, name, unit)
             report["materials_created"].append(name)
             for s in svc.similar_materials(conn, name, m["id"]):
                 report["warnings"].append(f"{label}「{name}」與既有材料「{s['name']}」疑似同物異名，請確認是否需要合併")
-        elif unit and unit.strip() and unit.strip() != m["unit"]:
-            report["warnings"].append(f"{label}「{name}」單位為「{unit}」，與材料主檔「{m['unit']}」不同，沿用主檔單位")
-        return m
+                suggest("alias", name=name, target_id=s["id"], target_name=s["name"])
+            return m, 1.0
+        if m["name"] != name.strip() and name.strip() not in report["aliased"]:
+            report["aliased"].append(name.strip())
+        factor = svc.unit_factor(conn, m, unit)
+        if factor is None:
+            report["warnings"].append(f"{label}「{name}」單位為「{unit}」，與材料主檔「{m['unit']}」不同，沿用主檔單位（未換算）")
+            suggest("unit", material_id=m["id"], name=m["name"], unit=unit.strip(), master_unit=m["unit"])
+            return m, 1.0
+        if factor != 1 and f"{m['name']}（{unit}）" not in report["converted"]:
+            report["converted"].append(f"{m['name']}（{unit}）")
+        return m, factor
 
     lines = {}
     touched_recipes = set()
@@ -186,7 +206,13 @@ def import_parsed(conn, parsed, user_id=None, create_plan=False):
             continue
         if nums["group_size"] == 0 and nums["per_class"] == 0:
             report["warnings"].append(f"{label}「{name}」幾人一組與單班數量皆為 0，此列無法計算數量")
-        product = material(name, _text(row.get("unit")), label)
+        product, pf = material(name, _text(row.get("unit")), label)
+        if pf != 1:
+            # 以其他單位填寫：數量換算成主檔單位；耗材類的多備是百分比或班份，不換算
+            nums["per_group"] *= pf
+            nums["per_class"] *= pf
+            if category in svc.FIXED_CATEGORIES:
+                nums["extra"] *= pf
         if row.get("purchase_note") and not product["purchase_note"]:
             conn.execute("UPDATE materials SET purchase_note = ? WHERE id = ?", (_text(row["purchase_note"]), product["id"]))
 
@@ -211,7 +237,8 @@ def import_parsed(conn, parsed, user_id=None, create_plan=False):
             if not raw_name or raw_name == "-" or raw_qty <= 0:
                 report["warnings"].append(f"{label}「{name}」標示需加工，但原料名稱或原料數量未填，配方缺少此原料")
             else:
-                raw = material(raw_name, _text(row.get("raw_unit")), f"{label} 原料")
+                raw, rf = material(raw_name, _text(row.get("raw_unit")), f"{label} 原料")
+                raw_qty = raw_qty * rf / pf
                 if raw["id"] == product["id"]:
                     conn.execute("UPDATE recipes SET self_input = 1 WHERE id = ?", (recipe_id,))
                     report["warnings"].append(
@@ -233,6 +260,8 @@ def import_parsed(conn, parsed, user_id=None, create_plan=False):
             report["warnings"].append(f"{label}「{name}」是否需加工不是 O，但有填原料，原料已忽略")
 
         experiment = _text(row.get("experiment"))
+        if svc.usage_from_experiment(experiment) == "gift":
+            report.setdefault("_plain_gift", []).append(name)
         # 只有加工品的多列（每列一種原料）會合併；其他重複列照 Excel 規則各自加總
         key = (experiment, product["id"], category, *nums.values(), recipe_id) if recipe_id else row["row"]
         if key in lines:
@@ -248,6 +277,11 @@ def import_parsed(conn, parsed, user_id=None, create_plan=False):
         if old and old - new:
             report["warnings"].append(f"配方「{name}（{title}）」移除了原料：{'、'.join(sorted(old - new))}")
 
+    if report.get("_plain_gift"):
+        gifts = report.pop("_plain_gift")
+        report["warnings"].append(
+            f"{len(gifts)} 列實驗名稱只寫「禮物」（{'、'.join(gifts[:3])}{'…' if len(gifts) > 3 else ''}），"
+            "不會依季度篩選；請改為「禮物-常態」或「禮物-營隊」")
     conn.execute("DELETE FROM bom_lines WHERE lesson_id = ?", (lesson_id,))
     for seq, line in enumerate(lines.values(), start=1):
         conn.execute(

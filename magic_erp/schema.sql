@@ -248,3 +248,20 @@ CREATE TABLE IF NOT EXISTS import_logs (
     user_id    INTEGER REFERENCES users(id),
     created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
+
+-- 別名：匯入或輸入時，別名自動對應到既有材料（同物異名合併後保留）
+CREATE TABLE IF NOT EXISTS material_aliases (
+    id          INTEGER PRIMARY KEY,
+    alias       TEXT NOT NULL,
+    alias_key   TEXT NOT NULL UNIQUE,
+    material_id INTEGER NOT NULL REFERENCES materials(id) ON DELETE CASCADE
+);
+
+-- 單位換算：以其他單位填寫時，1 unit = factor 主檔單位
+CREATE TABLE IF NOT EXISTS material_units (
+    id          INTEGER PRIMARY KEY,
+    material_id INTEGER NOT NULL REFERENCES materials(id) ON DELETE CASCADE,
+    unit        TEXT NOT NULL,
+    factor      REAL NOT NULL CHECK (factor > 0),
+    UNIQUE (material_id, unit)
+);

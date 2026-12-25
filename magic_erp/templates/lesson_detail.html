@@ -28,17 +28,49 @@
 {% if can('designer') %}
 <div class="card" id="form">
   <h2>{{ '編輯總表列' if edit else '新增總表列' }}</h2>
-  <form method="post" action="{{ url_for('main.lesson_line_save', lid=lesson.id) }}">{{ csrf_field() }}
+  <form method="post" action="{{ url_for('main.lesson_line_save', lid=lesson.id) }}" id="line-form" autocomplete="off"
+        data-editing="{{ 1 if edit else 0 }}">{{ csrf_field() }}
     {% if edit %}<input type="hidden" name="line_id" value="{{ edit.id }}">{% endif %}
     <div class="form-row">
-      <label>實驗名稱<input name="experiment" value="{{ edit.experiment if edit }}" placeholder="示範-xxx / 禮物-常態"></label>
-      <label>材料項目<select name="material_id">{% for m in materials %}<option value="{{ m.id }}" {{ 'selected' if edit and edit.material_id == m.id }}>{{ m.name }}（{{ m.unit }}）</option>{% endfor %}</select></label>
-      <label>材料分類<select name="category">{% for c in CATEGORIES %}<option {{ 'selected' if edit and edit.category == c }}>{{ c }}</option>{% endfor %}</select></label>
+      <label>實驗名稱<input name="experiment" list="experiment-list" value="{{ edit.experiment if edit }}" placeholder="輸入或選擇" size="18"></label>
+      <datalist id="experiment-list">
+        {% for e in experiments %}<option value="{{ e }}">{% endfor %}
+        {% for e in experiments if not e.startswith('示範') and not e.startswith('禮物') %}<option value="示範-{{ e }}">{% endfor %}
+        <option value="禮物-常態"><option value="禮物-營隊"><option value="學習單">
+      </datalist>
+      <label class="ac-wrap">材料項目
+        <input name="material_name" id="material-name" value="{{ edit_material.name if edit_material }}" placeholder="輸入品名、別名或料號" size="26" required>
+        <input type="hidden" name="material_id" id="material-id" value="{{ edit.material_id if edit }}">
+        <div class="ac-list" id="material-list" hidden></div>
+      </label>
+      <label id="new-unit-wrap" hidden>新材料單位<input name="new_unit" id="new-unit" size="4" placeholder="個"></label>
+      <label>材料分類<select name="category" id="category">{% for c in CATEGORIES %}<option {{ 'selected' if edit and edit.category == c }}>{{ c }}</option>{% endfor %}</select></label>
+    </div>
+    <div id="material-info" class="assist" hidden></div>
+    <div class="form-row" style="margin-top:8px">
       <label>幾人一組<input type="number" step="any" name="group_size" value="{{ edit.group_size|fmt if edit else 1 }}"></label>
       <label>單組數量<input type="number" step="any" name="per_group" value="{{ edit.per_group|fmt if edit else 1 }}"></label>
       <label>單班數量<input type="number" step="any" name="per_class" value="{{ edit.per_class|fmt if edit else 0 }}"></label>
-      <label>多備數量<input type="number" step="any" name="extra" value="{{ edit.extra|fmt if edit else 0 }}"></label>
-      <label>加工配方<select name="recipe_id"><option value="">（不需加工）</option>{% for r in recipes %}<option value="{{ r.id }}" {{ 'selected' if edit and edit.recipe_id == r.id }}>{{ r.name }}：{{ r.title }}</option>{% endfor %}</select></label>
+      <label>多備數量 <span class="muted" id="extra-unit"></span><input type="number" step="any" name="extra" value="{{ edit.extra|fmt if edit else 0 }}"></label>
+      <label>加工配方<select name="recipe_id" id="recipe-id"><option value="">（不需加工）</option>{% for r in recipes %}<option value="{{ r.id }}" data-product="{{ r.name }}" {{ 'selected' if edit and edit.recipe_id == r.id }}>{{ r.name }}：{{ r.title }}</option>{% endfor %}</select></label>
+    </div>
+    <div id="process-box" class="assist" hidden>
+      <b>建議建立加工配方</b>（品名標示為加工品，但還沒有配方）
+      <div class="form-row" style="margin-top:6px">
+        <label>加工標題<input id="pr-title" size="18"></label>
+        <label>原料<input id="pr-raw" size="18"></label>
+        <label>每 1 單位產物用幾個原料<input type="number" step="any" id="pr-qty" placeholder="例：1 張裁 8 小張 → 0.125" size="22"></label>
+        <label>原料單位<input id="pr-unit" size="4"></label>
+        <button type="button" class="secondary" id="pr-create">建立配方</button>
+      </div>
+    </div>
+    <div class="assist preview">
+      <span>即時試算</span>
+      <select id="preview-plan">
+        <option value="">參考值（{{ reference_plan.room_count }} 間、每班 {{ reference_plan.capacity }} 人、{{ reference_plan.class_count }} 班、共 {{ reference_plan.total_students }} 人、講師 {{ reference_plan.teacher_count }}）</option>
+        {% for p in plans %}<option value="{{ p.id }}">計畫：{{ p.name }}</option>{% endfor %}
+      </select>
+      <b id="preview-qty"></b> <span class="muted" id="preview-formula"></span>
     </div>
     <div class="form-row" style="margin-top:8px">
       <label>備料標題<input name="prep_title" value="{{ edit.prep_title if edit }}"></label>
@@ -49,7 +81,9 @@
       <button>{{ '儲存' if edit else '新增' }}</button>{% if edit %}<a href="{{ url_for('main.lesson_detail', lid=lesson.id) }}">取消</a>{% endif %}
     </div>
   </form>
-  <p class="hint">單班數量 ≠ 0 時以單班數量計算（幾人一組、單組數量不使用）。多備數量：教室類 / 課程_非耗材為固定個數；課程_耗材 / 生鮮在單班數量為 0 時是百分比，否則是班份。新材料請先到「材料」新增，新加工品請先到「加工配方」建立。</p>
+  <p class="hint">輸入品名會跳出候選；選了既有材料會自動帶入它在其他站-堂最常用的分類與數量（新增時），並顯示分類是否與平常不同。
+    單班數量 ≠ 0 時以單班數量計算。多備數量：教室類／課程_非耗材為固定個數；課程_耗材／生鮮在單班數量為 0 時是百分比，否則是班份。</p>
 </div>
 {% endif %}
 {% endblock %}
+{% block scripts %}{% if can('designer') %}<script src="{{ url_for('static', filename='line_form.js') }}"></script>{% endif %}{% endblock %}
