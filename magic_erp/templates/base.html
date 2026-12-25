@@ -5,23 +5,32 @@
   <meta name="csrf-token" content="{{ csrf_token() }}">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}{% endblock %} · MAGIC-ERP</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Noto+Sans+TC:wght@400;500;700&family=Rajdhani:wght@600;700&display=swap">
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
 {% if g.user %}
 <header>
-  <div class="brand">MAGIC-ERP</div>
-  <nav>
-    {% set nav = [
-      ('main.dashboard', '首頁'), ('main.import_excel', '匯入'), ('main.lessons', '總表'), ('main.recipes', '加工配方'),
-      ('main.materials', '材料'), ('main.plans', '備料計畫'), ('main.purchase', '採購需求'), ('main.process', '加工'),
-      ('main.shipments', '出貨'), ('main.stock', '庫存'), ('main.stocktakes', '盤點'), ('main.classrooms', '教室器材')] %}
-    {% for ep, label in nav %}{% if ep != 'main.import_excel' or can('designer', 'office') %}
-      <a href="{{ url_for(ep) }}" class="{{ 'active' if request.endpoint == ep }}">{{ label }}</a>
-    {% endif %}{% endfor %}
-    {% if g.user.role == 'admin' %}<a href="{{ url_for('main.users') }}">帳號</a>{% endif %}
-  </nav>
-  <div class="user">{{ g.user.display_name }}（{{ ROLE_LABELS[g.user.role] }}） <a href="{{ url_for('auth.change_password') }}">改密碼</a> <a href="{{ url_for('auth.logout') }}">登出</a></div>
+  <div class="bar">
+    <div class="sys"><b>MAGIC-ERP</b><i>&gt;&gt;</i><span>實驗課程備料系統</span></div>
+    <div class="user">{{ g.user.display_name }}（{{ ROLE_LABELS[g.user.role] }}）<a href="{{ url_for('auth.change_password') }}">改密碼</a><a href="{{ url_for('auth.logout') }}">登出</a></div>
+  </div>
+  <div class="main">
+    <div class="brand">MAGIC<span>ERP</span></div>
+    <nav>
+      {% set nav = [
+        ('main.dashboard', '首頁'), ('main.import_excel', '匯入'), ('main.lessons', '總表'), ('main.recipes', '加工配方'),
+        ('main.materials', '材料'), ('main.plans', '備料計畫'), ('main.purchase', '採購需求'), ('main.process', '加工'),
+        ('main.shipments', '出貨'), ('main.stock', '庫存'), ('main.stocktakes', '盤點'), ('main.classrooms', '教室器材')] %}
+      {% set ns = namespace(i=0) %}
+      {% for ep, label in nav %}{% if ep != 'main.import_excel' or can('designer', 'office') %}{% set ns.i = ns.i + 1 %}
+        <a href="{{ url_for(ep) }}" class="{{ 'active' if request.endpoint == ep }}"><span class="no">{{ '%02d' % ns.i }}</span>{{ label }}</a>
+      {% endif %}{% endfor %}
+      {% if g.user.role == 'admin' %}<a href="{{ url_for('main.users') }}" class="{{ 'active' if request.endpoint == 'main.users' }}"><span class="no">{{ '%02d' % (ns.i + 1) }}</span>帳號</a>{% endif %}
+    </nav>
+  </div>
 </header>
 {% endif %}
 <main>
